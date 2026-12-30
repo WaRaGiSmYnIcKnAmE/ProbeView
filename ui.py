@@ -280,6 +280,8 @@ class Window(QMainWindow):
         self.folder_label = CompactLabel("Не выбрана")
         footer.addWidget(self.folder_btn)
         footer.addWidget(self.folder_label, 1)
+        self.analysis_btn=QPushButton("Анализ аномалий")
+        footer.addWidget(self.analysis_btn)
         page.addLayout(footer)
         self.apply_theme(self.theme.isChecked())
 

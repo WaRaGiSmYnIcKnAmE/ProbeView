@@ -101,6 +101,7 @@ def stamp():
 
 class Capture:
     def __init__(self, name, point, hardware, fields=None):
+        self.config = self.analysis = None
         self.fields = fields or {}
         self.name, self.point, self.hardware = name, point, hardware
         self.latest = None
@@ -111,7 +112,8 @@ class Capture:
     def run(self, dev: Adapter, stop, base, demo):
         from recorder import Recorder
 
-        log = Recorder(base, [""], demo)
+        log = Recorder(base, [""], demo, self.config)
+        self.analysis = log.analysis
         self.path = log.path
         try:
             with (log.path / "events.txt").open(
@@ -143,7 +145,11 @@ class Capture:
         previous = None
         heartbeat = time.monotonic() + 60
         note("Ожидание записи DWT" if slot else "Быстрый опрос")
+        next_tick = time.monotonic() + 0.1
         while not stop.is_set():
+            if self.analysis and time.monotonic() >= next_tick:
+                self.analysis.tick()
+                next_tick = time.monotonic() + 0.1
             if time.monotonic() >= heartbeat:
                 if slot and word(dev, slot + 8) & 15 != 6:
                     raise RuntimeError("Точка DWT отключена")
@@ -163,6 +169,8 @@ class Capture:
                 try:
                     raw = read_point(dev, p)
                 except Exception as e:
+                    if self.analysis:
+                        self.analysis.gap(str(e))
                     note(f"Разрыв связи • {e} • Повтор без сброса")
                     previous = None
                     while not stop.is_set():

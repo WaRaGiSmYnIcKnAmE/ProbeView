@@ -1,3 +1,5 @@
+import json
+import hashlib
 import struct
 import sys
 import time
@@ -17,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from probe import Probe, PROFILES
 from capture import Capture
+from analysis_ui import AnalysisDialog
 from firmware_ui import FirmwareDialog
 from PySide6.QtWidgets import QMessageBox
 from recorder import Recorder
@@ -61,6 +64,21 @@ def sample(device, plan, stop):
     return rows
 
 
+def reconnect(device, stop):
+    while not stop.is_set():
+        try:
+            device.close()
+        except Exception:
+            pass
+        if stop.wait(0.25):
+            return
+        try:
+            device.open(False)
+            return
+        except Exception:
+            continue
+
+
 class Monitor(Window):
     def __init__(self):
         super().__init__()
@@ -79,6 +97,10 @@ class Monitor(Window):
         self.pending = self.device = self.log = None
         self.stop = Event()
         self.capture = None
+        self.config = dict(enabled=True, learn=24, rules={})
+        self.sources = ["", ""]
+        self.analysis = None
+        self.analysis_btn.clicked.connect(self.show_analysis)
         self.track_btn.clicked.connect(self.track)
         self.hardware.toggled.connect(
             lambda on: self.track_status.setText(
@@ -108,12 +130,28 @@ class Monitor(Window):
         self.next_read = 0
         self.mode(self.demo.isChecked())
 
+    def read_config(self):
+        scope = "demo" if self.demo.isChecked() else json.dumps(self.sources)
+        self.settings_key = "analysis/" + hashlib.sha256(scope.encode()).hexdigest()
+        self.config = json.loads(
+            self.preferences.value(
+                self.settings_key, '{"enabled":true,"learn":24,"rules":{}}'
+            )
+        )
+
+    def show_analysis(self):
+        dialog = AnalysisDialog(self)
+        if dialog.exec():
+            self.preferences.setValue(self.settings_key, json.dumps(self.config))
+        dialog.deleteLater()
+
     def firmware(self):
         dialog = FirmwareDialog(self, self.adapter.currentData(), self.executor)
         dialog.exec()
         dialog.deleteLater()
 
     def mode(self, demo):
+        self.read_config()
         self.hardware.setChecked(False)
         if demo:
             self.real = self.symbols, self.blocks, self.watch, self.selected()
@@ -180,6 +218,8 @@ class Monitor(Window):
         except Exception as e:
             self.status.setText(str(e))
             return
+        self.sources[0 if axf else 1] = path
+        self.read_config()
         if axf:
             self.symbols = values
             self.watch = {k: values[k] for k in self.watch if k in values}
@@ -273,13 +313,14 @@ class Monitor(Window):
         )
         self.hardware.setEnabled(not self.capture and not self.demo.isChecked())
         self.interval.setEnabled(not self.capture)
-        self.connect_btn.setEnabled(not busy)
+        recovering = self.pending is not None and self.operation == "recover"
+        self.connect_btn.setEnabled(not busy or recovering)
         self.connect_btn.setText("Отключить" if online else "Подключить")
         self.firmware_btn.setEnabled(not online and not self.demo.isChecked())
         self.adapter.setEnabled(not online and not self.demo.isChecked())
         self.demo.setEnabled(not online)
         self.reset.setEnabled(not online and not self.demo.isChecked())
-        self.log_btn.setEnabled(online and not busy and bool(self.plan))
+        self.log_btn.setEnabled(online and (not busy or recovering) and bool(self.plan))
         self.log_btn.setText("Остановить" if self.log else "Начать запись")
         for w in [
             self.folder_btn,
@@ -306,6 +347,9 @@ class Monitor(Window):
             log.close()
 
     def record(self):
+        if self.pending and self.operation == "recover":
+            self.disconnect_device("Запись остановлена")
+            return
         try:
             if self.log:
                 path = self.log.path
@@ -313,8 +357,12 @@ class Monitor(Window):
                 self.status.setText(f"Сохранено • {path}")
             else:
                 self.log = Recorder(
-                    self.base, ["", *self.selected()], self.demo.isChecked()
+                    self.base,
+                    ["", *self.selected()],
+                    self.demo.isChecked(),
+                    self.config,
                 )
+                self.analysis = self.log.analysis
                 self.status.setText(f"Запись • {self.log.path}")
                 self.next_read = 0
         except OSError as e:
@@ -376,6 +424,8 @@ class Monitor(Window):
         self.capture = Capture(
             name, self.watch[name], hardware, descendants(self.watch, name)
         )
+        self.analysis = None
+        self.capture.config = self.config
         self.track_row = i
         self.track_btn.setText("Завершить")
         self.operation = "track"
@@ -407,6 +457,15 @@ class Monitor(Window):
                 self.variables.update_value(self.indices[name], value, raw)
 
     def poll(self):
+        if self.capture:
+            self.analysis = self.capture.analysis
+        label = (
+            f"Аномалии • {self.analysis.total}"
+            if self.analysis
+            else ("Анализ аномалий" if self.config["enabled"] else "Анализ выключен")
+        )
+        if self.analysis_btn.text() != label:
+            self.analysis_btn.setText(label)
         self.variables.fade()
         self.registers.fade()
         if self.capture:
@@ -433,7 +492,10 @@ class Monitor(Window):
                 self.device = None
             try:
                 rows = future.result()
-                if self.operation == "open":
+                if self.operation == "recover":
+                    self.status.setText("SWD восстановлена • Запись продолжается")
+                    self.next_read = 0
+                elif self.operation == "open":
                     self.status.setText(
                         "Демо • Подключено"
                         if self.demo.isChecked()
@@ -452,6 +514,21 @@ class Monitor(Window):
                         self.log.write(rows)
             except Exception as e:
                 if self.device:
+                    if self.log and self.log.analysis and future.exception():
+                        try:
+                            self.log.analysis.gap(str(e))
+                            if self.operation == "read":
+                                self.operation = "recover"
+                                self.pending = self.executor.submit(
+                                    reconnect, self.device, self.stop
+                                )
+                                self.status.setText(
+                                    f"Нет данных • Повтор без сброса • {e}"
+                                )
+                                self.refresh()
+                                return
+                        except OSError:
+                            pass
                     self.disconnect_device(str(e))
                 else:
                     self.status.setText(str(e))
