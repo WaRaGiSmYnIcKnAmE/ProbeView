@@ -1,4 +1,5 @@
 import sys
+from zipfile import ZipFile
 import subprocess
 from pathlib import Path
 import shutil
@@ -55,3 +56,12 @@ if __name__ == "__main__":
         shutil.make_archive(
             "ProbeView-" + sys.platform, "zip", Path("dist"), "ProbeView"
         )
+
+    archive = (
+        "ProbeView-macOS.zip"
+        if sys.platform == "darwin"
+        else "ProbeView-" + sys.platform + ".zip"
+    )
+    with ZipFile(archive, "a") as out:
+        out.write("probeview_trace.h")
+        out.write("KEIL.md")

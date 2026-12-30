@@ -48,12 +48,12 @@ class Recorder:
                 stack.callback(self.analysis.close)
             self.stack = stack.pop_all()
 
-    def write(self, rows):
+    def write(self, rows, now=None):
         for group, stamp, name, address, value, raw in rows:
             self.files[group].write(f"{stamp}\t{name}\t{address}\t{value}\t{raw}\n")
 
         if self.analysis:
-            self.analysis.feed(rows)
+            self.analysis.feed(rows, now)
 
     def close(self):
         self.stack.close()

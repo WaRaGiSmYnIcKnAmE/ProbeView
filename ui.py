@@ -208,6 +208,8 @@ class Window(QMainWindow):
         self.interval.setValue(500)
         rate.addWidget(self.interval)
         settings.addLayout(rate)
+        self.keil_btn = QPushButton("Проект Keil…")
+        settings.addWidget(self.keil_btn)
         self.axf_btn = QPushButton("AXF / ELF")
         self.svd_btn = QPushButton("SVD")
         self.axf_label = CompactLabel("Файл Keil")
@@ -261,7 +263,12 @@ class Window(QMainWindow):
             "Выберите строку. Отдельная запись одной переменной приостанавливает обычный опрос."
         )
         self.track_status = CompactLabel("Опрос без остановки ядра")
+        self.ring = QCheckBox("Буфер МК")
+        self.ring.setToolTip(
+            "Для прошивки с probeview_trace.h и PV_TRACE. Выберите переменную, переданную в PV_TRACE."
+        )
         track.addWidget(self.hardware)
+        track.addWidget(self.ring)
         track.addWidget(self.track_status, 1)
         track.addWidget(self.track_btn)
         upper.addLayout(track)
@@ -280,7 +287,7 @@ class Window(QMainWindow):
         self.folder_label = CompactLabel("Не выбрана")
         footer.addWidget(self.folder_btn)
         footer.addWidget(self.folder_label, 1)
-        self.analysis_btn=QPushButton("Анализ аномалий")
+        self.analysis_btn = QPushButton("Анализ аномалий")
         footer.addWidget(self.analysis_btn)
         page.addLayout(footer)
         self.apply_theme(self.theme.isChecked())

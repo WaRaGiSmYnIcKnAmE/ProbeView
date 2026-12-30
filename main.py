@@ -19,6 +19,8 @@ from PySide6.QtWidgets import (
 
 from probe import Probe, PROFILES
 from capture import Capture
+from trace_ring import TraceRing
+from keil_ui import open_project
 from analysis_ui import AnalysisDialog
 from firmware_ui import FirmwareDialog
 from PySide6.QtWidgets import QMessageBox
@@ -99,6 +101,9 @@ class Monitor(Window):
         self.capture = None
         self.config = dict(enabled=True, learn=24, rules={})
         self.sources = ["", ""]
+        self.project_rules = {}
+        self.keil_btn.clicked.connect(lambda: open_project(self))
+        self.ring.toggled.connect(self.select_ring)
         self.analysis = None
         self.analysis_btn.clicked.connect(self.show_analysis)
         self.track_btn.clicked.connect(self.track)
@@ -130,6 +135,23 @@ class Monitor(Window):
         self.next_read = 0
         self.mode(self.demo.isChecked())
 
+    def select_ring(self, checked):
+        if checked:
+            self.hardware.setChecked(False)
+        self.hardware.setEnabled(
+            not checked and not self.capture and not self.demo.isChecked()
+        )
+        self.track_status.setText("PV_TRACE" if checked else "Опрос без остановки ядра")
+
+    def session_config(self):
+        cfg = dict(self.config)
+        cfg["rules"] = dict(self.config["rules"])
+        if not self.demo.isChecked() and len(self.sources) > 2:
+            cfg["keil"] = self.sources[2:]
+            for key, rule in self.project_rules.items():
+                cfg["rules"][key] = {**rule, **cfg["rules"].get(key, {})}
+        return cfg
+
     def read_config(self):
         scope = "demo" if self.demo.isChecked() else json.dumps(self.sources)
         self.settings_key = "analysis/" + hashlib.sha256(scope.encode()).hexdigest()
@@ -152,6 +174,7 @@ class Monitor(Window):
 
     def mode(self, demo):
         self.read_config()
+        self.ring.setChecked(False)
         self.hardware.setChecked(False)
         if demo:
             self.real = self.symbols, self.blocks, self.watch, self.selected()
@@ -218,6 +241,10 @@ class Monitor(Window):
         except Exception as e:
             self.status.setText(str(e))
             return
+        if axf:
+            self.project_rules = {}
+            self.sources = self.sources[:2]
+            self.ring.setChecked(False)
         self.sources[0 if axf else 1] = path
         self.read_config()
         if axf:
@@ -311,7 +338,11 @@ class Monitor(Window):
             bool(self.capture)
             or (online and not busy and not self.log and bool(self.watch))
         )
-        self.hardware.setEnabled(not self.capture and not self.demo.isChecked())
+        self.ring.setEnabled(not self.capture and not self.demo.isChecked())
+        self.hardware.setEnabled(
+            not self.capture and not self.demo.isChecked() and not self.ring.isChecked()
+        )
+        self.keil_btn.setEnabled(not online and not self.demo.isChecked())
         self.interval.setEnabled(not self.capture)
         recovering = self.pending is not None and self.operation == "recover"
         self.connect_btn.setEnabled(not busy or recovering)
@@ -360,7 +391,7 @@ class Monitor(Window):
                     self.base,
                     ["", *self.selected()],
                     self.demo.isChecked(),
-                    self.config,
+                    self.session_config(),
                 )
                 self.analysis = self.log.analysis
                 self.status.setText(f"Запись • {self.log.path}")
@@ -425,7 +456,20 @@ class Monitor(Window):
             name, self.watch[name], hardware, descendants(self.watch, name)
         )
         self.analysis = None
-        self.capture.config = self.config
+        if self.ring.isChecked():
+            try:
+                if "pv_trace" not in self.symbols:
+                    raise ValueError(
+                        "Добавьте probeview_trace.h в прошивку и пересоберите AXF с Debug Information"
+                    )
+                self.capture.ring = TraceRing(
+                    self.symbols["pv_trace"], self.watch[name]
+                )
+            except ValueError as e:
+                self.capture = None
+                self.status.setText(str(e))
+                return
+        self.capture.config = self.session_config()
         self.track_row = i
         self.track_btn.setText("Завершить")
         self.operation = "track"
@@ -450,7 +494,10 @@ class Monitor(Window):
 
     def update_track(self):
         c = self.capture
-        self.track_status.setText(f"{c.name} • {c.count} записей")
+        self.track_status.setText(f"{c.name} • {c.count} записей • {c.rate} чт/с")
+        self.track_status.setToolTip(
+            f"Макс. пауза {c.longest * 1000:.3f} мс • перегрузок {c.rejected}"
+        )
         self.status.setText(f"{c.message} • {c.path or ''}")
         if c.latest:
             for _, _, name, _, value, raw in c.latest:
@@ -560,6 +607,9 @@ if __name__ == "__main__":
     app = QApplication(sys.argv)
     window = Monitor()
     if "--self-test" in sys.argv:
+        from keil import parser
+
+        parser().parse(b"int main(void){}")
         import libusb_package
         from pyocd.probe.stlink.stlink import STLink
         from pyocd.probe.stlink.usb import STLinkUSBInterface

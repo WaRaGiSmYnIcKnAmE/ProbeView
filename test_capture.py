@@ -86,3 +86,35 @@ def test_reconnect(tmp_path):
     c.run(dev, stop, tmp_path, False)
     assert c.count == 3 and dev.opened == [False]
     assert "Разрыв" in (c.path / "events.txt").read_text(encoding="utf-8")
+
+
+def test_slow_log_does_not_block_probe(tmp_path, monkeypatch):
+    from recorder import Recorder
+
+    ready = Event()
+    stop = Event()
+    started = Event()
+    original = Recorder.write
+
+    def slow_write(log, rows, now=None):
+        started.set()
+        assert ready.wait(2)
+        original(log, rows, now)
+
+    monkeypatch.setattr(Recorder, "write", slow_write)
+
+    class Burst:
+        count = 0
+
+        def read(self, a, n):
+            self.count += 1
+            if self.count == 2:
+                assert started.wait(2)
+            if self.count == 100:
+                ready.set()
+                stop.set()
+            return self.count.to_bytes(n, "little")
+
+    cap = Capture("x", POINT, False)
+    cap.run(Burst(), stop, tmp_path, False)
+    assert cap.count == 100

@@ -95,6 +95,13 @@ class Signal:
         if invalid:
             self.last = self.changed = None
             return out
+        if "allowed" in rule:
+            alarm(
+                "enum",
+                "Значение вне списка Keil",
+                v not in rule["allowed"],
+                f"{v} • допустимы {rule['allowed']}",
+            )
         low, high = rule.get("low"), rule.get("high")
         other = rule.get("when")
         enabled = not other or values.get(other) == rule.get("equals")
@@ -230,8 +237,9 @@ class Analysis:
             signal.reset()
         self.event("SWD", "Разрыв связи", reason, self.clock(), self.stamp())
 
-    def tick(self):
-        now = self.clock()
+    def tick(self, now=None):
+        if now is None:
+            now = self.clock()
         if now - self.last_tick < 0.1:
             return
         self.last_tick = now
@@ -241,8 +249,9 @@ class Analysis:
             for kind, reason in signal.check_time(now):
                 self.event(key, kind, reason, now, self.stamp())
 
-    def feed(self, rows):
-        now = self.clock()
+    def feed(self, rows, now=None):
+        if now is None:
+            now = self.clock()
         if self.incident and now - self.trigger >= 30:
             self.finish_incident()
         values = {}
@@ -262,6 +271,8 @@ class Analysis:
             signal = self.signals[key]
             learning = not signal.profile
             for kind, reason in signal.observe(v, now, values):
+                if signal.rule.get("origins"):
+                    reason += " • Keil " + " • ".join(signal.rule["origins"])
                 self.event(key, kind, reason, now, stamps[key])
             if learning and signal.profile:
                 self.trained += 1

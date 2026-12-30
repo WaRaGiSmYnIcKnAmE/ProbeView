@@ -44,7 +44,8 @@ class AnalysisDialog(QDialog):
         help.setWordWrap(True)
         layout.addWidget(help)
         self.keys = [channel(g, n) for g, n, p in parent.plan if not p.aggregate]
-        table = self.table = QTableWidget(len(self.keys), 8)
+        session = parent.session_config()
+        table = self.table = QTableWidget(len(self.keys), 9)
         table.setHorizontalHeaderLabels(
             [
                 "Канал",
@@ -55,6 +56,7 @@ class AnalysisDialog(QDialog):
                 "Рост",
                 "Если канал",
                 "Равен",
+                "Keil",
             ]
         )
         table.verticalHeader().hide()
@@ -63,6 +65,17 @@ class AnalysisDialog(QDialog):
         table.setColumnWidth(6, 150)
         for i, k in enumerate(self.keys):
             rule = parent.config["rules"].get(k, {})
+            project = parent.project_rules.get(k, {}) if "keil" in session else {}
+            cell = QTableWidgetItem(
+                " • ".join(
+                    f"{key}={value}"
+                    for key, value in project.items()
+                    if key != "origins"
+                )
+            )
+            cell.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            cell.setToolTip(cell.text() + "\n" + "\n".join(project.get("origins", [])))
+            table.setItem(i, 8, cell)
             item = QTableWidgetItem(k)
             item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable)
             table.setItem(i, 0, item)

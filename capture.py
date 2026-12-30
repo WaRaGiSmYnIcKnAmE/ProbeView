@@ -1,9 +1,11 @@
 """One acquisition thread owns the probe, including every debug register access."""
 
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, suppress, nullcontext
 from datetime import datetime
 from symbols import read_point
 import time
+from queue import Queue, Full
+from threading import Thread
 from typing import Protocol
 
 DHCSR, DEMCR, DFSR = 0xE000EDF0, 0xE000EDFC, 0xE000ED30
@@ -102,6 +104,11 @@ def stamp():
 class Capture:
     def __init__(self, name, point, hardware, fields=None):
         self.config = self.analysis = None
+        self.ring = None
+        self.rate = 0
+        self.longest = 0
+        self.rejected = 0
+        self.failure = None
         self.fields = fields or {}
         self.name, self.point, self.hardware = name, point, hardware
         self.latest = None
@@ -124,37 +131,140 @@ class Capture:
                     self.message = text
                     events.write(f"{stamp()}\t{self.count}\t{text}\n")
 
-                note(
-                    f"{self.name} • {'DWT' if self.hardware else 'Опрос'} • {getattr(dev, 'hz', 0)} Гц"
+                mode = (
+                    "Буфер МК" if self.ring else ("DWT" if self.hardware else "Опрос")
                 )
+                note(f"{self.name} • {mode} • {getattr(dev, 'hz', 0)} Гц")
+                queue = Queue(maxsize=min(8192, max(32, 8_388_608 // self.point.size)))
+
+                def consume():
+                    try:
+                        self.process(queue, log, note)
+                    except Exception as e:
+                        self.failure = e
+                        stop.set()
+
+                thread = Thread(target=consume)
+                thread.start()
                 try:
-                    if self.hardware:
-                        with watchpoint(dev, self.point) as slot:
-                            self.loop(dev, stop, log, note, slot)
-                    else:
-                        self.loop(dev, stop, log, note, None)
+                    try:
+                        if self.hardware:
+                            with watchpoint(dev, self.point) as slot:
+                                self.loop(dev, stop, queue, slot)
+                        else:
+                            self.loop(dev, stop, queue, None)
+                    finally:
+                        while thread.is_alive():
+                            try:
+                                queue.put(None, timeout=0.1)
+                                break
+                            except Full:
+                                pass
+                        thread.join()
+                    if self.failure:
+                        raise self.failure
                 except Exception as e:
                     note(f"Ошибка • {e}")
                     raise
-                note("Остановлено")
+                note(
+                    f"Остановлено • максимальная пауза чтений {self.longest * 1000:.3f} мс • переполнений очереди {self.rejected}"
+                )
         finally:
             log.close()
 
-    def loop(self, dev, stop, log, note, slot):
+    def process(self, queue, log, note):
+        p = self.point
+        with (
+            (log.path / "trace.txt").open("w", encoding="utf-8", buffering=1)
+            if self.ring
+            else nullcontext() as trace
+        ):
+            if trace:
+                trace.write("seq\tms\thex\n")
+            while True:
+                item = queue.get()
+                if item is None:
+                    return
+                kind, now, wall, data = item
+                if kind == "tick":
+                    if self.analysis:
+                        self.analysis.tick(now)
+                    continue
+                if kind != "data":
+                    if kind == "gap" and self.analysis:
+                        self.analysis.gap(data)
+                    note(data)
+                    continue
+                if trace:
+                    seq, ms, raw = data
+                    trace.write(f"{seq}\t{ms}\t{raw[::-1].hex()}\n")
+                else:
+                    raw = data
+                timestamp = (
+                    datetime.fromtimestamp(wall)
+                    .astimezone()
+                    .isoformat(timespec="microseconds")
+                )
+                rows = [p.row(self.name, raw, timestamp)]
+                for name, field in self.fields.items():
+                    offset = field.address - p.address
+                    rows.append(
+                        field.row(name, raw[offset : offset + field.size], timestamp)
+                    )
+                log.write(rows, now)
+                self.latest = rows
+                self.count += 1
+
+    def loop(self, dev, stop, queue, slot):
         p = self.point
         previous = None
-        heartbeat = time.monotonic() + 60
-        note("Ожидание записи DWT" if slot else "Быстрый опрос")
-        next_tick = time.monotonic() + 0.1
+        start = last = time.monotonic()
+        reads = 0
+        heartbeat = start + 60
+        next_tick = start + 0.1
+        previous_ms = None
+        event_time = None
+
+        def emit(kind, data, when=None):
+            now = time.monotonic() if when is None else when
+            item = (kind, now, time.time(), data)
+            try:
+                queue.put_nowait(item)
+            except Full:
+                self.rejected += 1
+                while not self.failure:
+                    try:
+                        queue.put(item, timeout=0.05)
+                        break
+                    except Full:
+                        pass
+
+        emit(
+            "note",
+            "Буфер МК"
+            if self.ring
+            else ("Ожидание записи DWT" if slot else "Быстрый опрос"),
+        )
         while not stop.is_set():
-            if self.analysis and time.monotonic() >= next_tick:
-                self.analysis.tick()
-                next_tick = time.monotonic() + 0.1
-            if time.monotonic() >= heartbeat:
+            now = time.monotonic()
+            self.longest = max(self.longest, now - last)
+            last = now
+            if now - start >= 1:
+                self.rate = round(reads / (now - start))
+                reads = 0
+                start = now
+            if self.analysis and not self.ring and now >= next_tick:
+                emit("tick", None)
+                next_tick = now + 0.1
+            if now >= heartbeat:
                 if slot and word(dev, slot + 8) & 15 != 6:
                     raise RuntimeError("Точка DWT отключена")
-                note("Наблюдение активно")
-                heartbeat = time.monotonic() + 60
+                emit(
+                    "note",
+                    f"{self.rate} чт/с • макс. пауза {self.longest * 1000:.3f} мс • перегрузок {self.rejected}",
+                )
+                heartbeat = now + 60
+            reads += 1
             if slot:
                 state = word(dev, DHCSR)
                 if not state & 1 or state & (1 << 25):
@@ -167,37 +277,56 @@ class Capture:
                     resume_hit(dev)
             else:
                 try:
+                    if self.ring:
+                        lost = self.ring.lost
+                        batch = self.ring.drain(dev)
+                        if self.ring.restarted or self.ring.lost > lost:
+                            emit(
+                                "gap",
+                                f"Буфер МК • сброс {self.ring.restarted}, потеряно {self.ring.lost - lost}",
+                            )
+                            self.ring.restarted = False
+                            previous_ms = None
+                        if batch:
+                            received = time.monotonic()
+                        elif (
+                            self.analysis
+                            and previous_ms is not None
+                            and now >= next_tick
+                        ):
+                            emit("tick", None, event_time + now - received)
+                            next_tick = now + 0.1
+                        for seq, ms, raw in batch:
+                            if previous_ms is None:
+                                event_time = time.monotonic()
+                            else:
+                                event_time += ((ms - previous_ms) & 0xFFFFFFFF) / 1000
+                            previous_ms = ms
+                            emit("data", (seq, ms, raw), event_time)
+                        continue
                     raw = read_point(dev, p)
+                except ValueError:
+                    raise
                 except Exception as e:
-                    if self.analysis:
-                        self.analysis.gap(str(e))
-                    note(f"Разрыв связи • {e} • Повтор без сброса")
-                    previous = None
+                    emit("gap", f"Разрыв связи • {e} • Повтор без сброса")
+                    previous = previous_ms = None
+                    delay = 0.01
                     while not stop.is_set():
                         with suppress(Exception):
                             dev.close()
-                        if stop.wait(0.25):
+                        if stop.wait(delay):
                             return
                         try:
                             dev.open(False)
                             break
                         except Exception:
-                            continue
+                            delay = min(0.25, delay * 2)
                     if stop.is_set():
                         return
-                    note("Связь восстановлена")
+                    emit("note", "Связь восстановлена")
                     continue
                 current = p.extract(raw)
                 if current == previous:
                     continue
                 previous = current
-            timestamp = stamp()
-            rows = [p.row(self.name, raw, timestamp)]
-            for name, field in self.fields.items():
-                offset = field.address - p.address
-                rows.append(
-                    field.row(name, raw[offset : offset + field.size], timestamp)
-                )
-            log.write(rows)
-            self.latest = rows
-            self.count += 1
+            emit("data", raw)
