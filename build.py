@@ -20,7 +20,7 @@ if __name__ == "__main__":
             "--copy-metadata",
             "pyocd",
             "--collect-submodules",
-            "pyocd.probe.stlink",
+            "pyocd",
             "main.py",
         ],
         check=True,
