@@ -1,0 +1,5 @@
+PySide6-Essentials>=6.8,<6.13
+pyocd==0.47.0
+libusb-package==1.0.30.1
+pyelftools>=0.32
+defusedxml==0.7.1
