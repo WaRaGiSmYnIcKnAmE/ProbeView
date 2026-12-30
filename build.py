@@ -25,6 +25,18 @@ if __name__ == "__main__":
         ],
         check=True,
     )
+    import os
+
+    binary = {
+        "darwin": "dist/ProbeView.app/Contents/MacOS/ProbeView",
+        "win32": "dist/ProbeView/ProbeView.exe",
+    }.get(sys.platform, "dist/ProbeView/ProbeView")
+    subprocess.run(
+        [binary, "--self-test"],
+        env=dict(os.environ, QT_QPA_PLATFORM="offscreen"),
+        check=True,
+        timeout=60,
+    )
     if sys.platform == "darwin":
         subprocess.run(
             [

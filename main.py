@@ -310,5 +310,15 @@ class Monitor(Window):
 if __name__ == "__main__":
     app = QApplication(sys.argv)
     window = Monitor()
+    if "--self-test" in sys.argv:
+        import libusb_package
+        from pyocd.probe.stlink.stlink import STLink
+        from pyocd.probe.stlink.usb import STLinkUSBInterface
+
+        if libusb_package.get_libusb1_backend() is None:
+            sys.exit(2)
+        window.demo.setChecked(True)
+        window.close()
+        sys.exit(0)
     window.show()
     sys.exit(app.exec())
