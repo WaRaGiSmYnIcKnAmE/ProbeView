@@ -97,6 +97,11 @@ class AnalysisDialog(QDialog):
             if active
             else QDialogButtonBox.Save | QDialogButtonBox.Cancel
         )
+        if active:
+            buttons.button(QDialogButtonBox.Close).setText("Закрыть")
+        else:
+            buttons.button(QDialogButtonBox.Save).setText("Сохранить")
+            buttons.button(QDialogButtonBox.Cancel).setText("Отмена")
         buttons.accepted.connect(self.save)
         buttons.rejected.connect(self.reject)
         bottom.addWidget(buttons)

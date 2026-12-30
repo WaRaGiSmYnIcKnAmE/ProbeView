@@ -314,7 +314,7 @@ class Window(QMainWindow):
                 "#ccf3e9",
             )
         self.setStyleSheet(f"""
-            QMainWindow {{ background: {bg}; }}
+            QMainWindow, QDialog, QMessageBox {{ background: {bg}; }}
             QWidget {{ font-size: 13px; color: {fg}; selection-background-color: {selected};
                        selection-color: {fg}; }}
             QWidget:disabled {{ color: {muted}; }}
@@ -330,18 +330,19 @@ class Window(QMainWindow):
             QPushButton:pressed, QListWidget::item:selected {{ background: {selected}; }}
             QPushButton#accent:enabled {{ background: {accent}; border-color: {accent};
                                           color: {"#07241f" if dark else "#ffffff"}; font-weight: 600; }}
+            QTableWidget QLineEdit {{ min-height: 16px; padding: 1px 3px; }}
             QLineEdit:focus, QSpinBox:focus, QPushButton:focus {{ border-color: {accent}; }}
-            QTableWidget, QListWidget, QHeaderView {{
-                background: {card}; alternate-background-color: {field}; border: none;
+            QTableWidget, QListWidget, QHeaderView, QPlainTextEdit {{
+                background: {card}; alternate-background-color: {field}; gridline-color: {border}; border: none;
             }}
             QHeaderView::section {{ background: {field}; color: {muted}; padding: 8px; border: none; }}
             QTableWidget::item, QListWidget::item {{ padding: 6px; border-radius: 3px; }}
             QCheckBox, QListWidget {{ spacing: 8px; }}
-            QCheckBox::indicator, QListWidget::indicator {{
+            QCheckBox::indicator, QListWidget::indicator, QTableWidget::indicator {{
                 width: 14px; height: 14px; border-radius: 4px; background: {field};
                 border: 1px solid {muted};
             }}
-            QCheckBox::indicator:checked, QListWidget::indicator:checked {{
+            QCheckBox::indicator:checked, QListWidget::indicator:checked, QTableWidget::indicator:checked {{
                 background: {accent}; border: 2px solid {field}; width: 12px; height: 12px;
             }}
             QSplitter::handle {{ background: {bg}; }}
