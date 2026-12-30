@@ -37,6 +37,7 @@ class Probe:
     """Use from one worker thread. A reset requires a physical NRST wire."""
 
     def __init__(self):
+        self.serial = None
         self._link = None
         self._device = None
 
@@ -47,7 +48,21 @@ class Probe:
         try:
             link.open()
             self._device, self._link = device, link
-            link.set_swd_frequency(1_000_000)
+            if self.serial and self.serial != link.serial_number:
+                raise ConnectionError("Ожидание исходного ST-LINK")
+            self.serial = link.serial_number
+            if link.hw_version >= 3:
+                _, rates = link.get_com_frequencies(link.Protocol.SWD)
+                if not rates or max(rates) <= 0:
+                    raise ConnectionError("Нет частот SWD")
+                self.hz = 1000 * link.set_com_frequency(
+                    link.Protocol.SWD, 1000 * max(rates)
+                )
+            else:
+                from pyocd.probe.stlink.constants import SWD_FREQ_MAP
+
+                self.hz = max(SWD_FREQ_MAP)
+                link.set_swd_frequency(self.hz)
             link.enter_debug(link.Protocol.SWD)
             if reset:
                 link.target_reset()  # One probe-driven NRST pulse.
@@ -80,6 +95,9 @@ class Probe:
         if len(data) != size:
             raise IOError(f"Неполное чтение по адресу 0x{address:08X}.")
         return data
+
+    def write_debug(self, address, value):
+        self._link.write_mem32(address, list(value.to_bytes(4, "little")), 0, 0)
 
     def close(self) -> None:
         device, link = self._device, self._link

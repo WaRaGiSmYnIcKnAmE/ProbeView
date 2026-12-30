@@ -31,6 +31,14 @@ def test_sessions(tmp_path):
             assert "ODR" in (path / "reg_GPIOA.txt").read_text()
             assert "ODR" not in (path / "reg_TIM2.txt").read_text()
         assert len(list(tmp_path.iterdir())) == 2
+        w.variables.selectRow(0)
+        w.track_btn.click()
+        wait(lambda:w.capture and w.capture.count>=2)
+        w.track_btn.click()
+        wait(lambda:w.device is None)
+        assert len(list(tmp_path.iterdir()))==3
+        w.connect_btn.click()
+        wait(w.log_btn.isEnabled)
         w.connect_btn.click()
         wait(lambda: w.device is None)
     finally:

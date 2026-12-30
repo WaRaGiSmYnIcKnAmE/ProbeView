@@ -16,6 +16,8 @@ from PySide6.QtWidgets import (
 )
 
 from probe import Probe
+from capture import Capture
+from PySide6.QtWidgets import QMessageBox
 from recorder import Recorder
 from symbols import Point, load_symbols, load_svd
 from ui import Window
@@ -62,6 +64,13 @@ class Monitor(Window):
         self.executor = ThreadPoolExecutor(max_workers=1)
         self.pending = self.device = self.log = None
         self.stop = Event()
+        self.capture = None
+        self.track_btn.clicked.connect(self.track)
+        self.hardware.toggled.connect(
+            lambda on: self.track_status.setText(
+                "Остановка и автопродолжение" if on else "Опрос без остановки ядра"
+            )
+        )
         self.base = Path.home() / "ProbeView"
         self.folder_label.setText(str(self.base))
         self.symbols, self.blocks, self.watch = {}, {}, {}
@@ -82,6 +91,7 @@ class Monitor(Window):
         self.mode(self.demo.isChecked())
 
     def mode(self, demo):
+        self.hardware.setChecked(False)
         if demo:
             self.real = self.symbols, self.blocks, self.watch, self.selected()
             self.symbols = {
@@ -185,6 +195,12 @@ class Monitor(Window):
     def controls(self):
         online = self.device is not None
         busy = self.pending is not None and self.operation != "read"
+        self.track_btn.setEnabled(
+            bool(self.capture)
+            or (online and not busy and not self.log and bool(self.watch))
+        )
+        self.hardware.setEnabled(not self.capture and not self.demo.isChecked())
+        self.interval.setEnabled(not self.capture)
         self.connect_btn.setEnabled(not busy)
         self.connect_btn.setText("Отключить" if online else "Подключить")
         self.demo.setEnabled(not online)
@@ -198,9 +214,11 @@ class Monitor(Window):
             self.remove_btn,
             self.peripherals,
         ]:
-            w.setEnabled(not self.log)
+            w.setEnabled(not self.log and not self.capture)
         for w in [self.axf_btn, self.svd_btn]:
-            w.setEnabled(not self.log and not self.demo.isChecked())
+            w.setEnabled(
+                not self.log and not self.capture and not self.demo.isChecked()
+            )
 
     def folder(self):
         path = QFileDialog.getExistingDirectory(self, "Папка журналов", str(self.base))
@@ -251,7 +269,79 @@ class Monitor(Window):
         self.status.setText(message)
         self.refresh()
 
+    def track(self):
+        if self.capture:
+            self.stop.set()
+            self.track_btn.setEnabled(False)
+            return
+        i = self.variables.currentRow()
+        if i < 0:
+            self.status.setText("Выберите строку переменной")
+            return
+        name = self.variables.item(i, 0).text()
+        hardware = self.hardware.isChecked()
+        if (
+            hardware
+            and QMessageBox.warning(
+                self,
+                "Точка наблюдения DWT",
+                "Каждая запись ядра кратко остановит программу. Это меняет тайминги и может вызвать сброс watchdog. При потере связи ядро может остаться остановленным. Продолжить?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            != QMessageBox.Yes
+        ):
+            return
+        if not self.device or self.operation == "close" or name not in self.watch:
+            return
+        self.capture = Capture(name, self.watch[name], hardware)
+        self.track_row = i
+        self.track_btn.setText("Завершить")
+        self.operation = "track"
+        # Replace an in-flight sample only after checking its result on the same worker.
+        prior = self.pending
+        capture, device, base, demo = (
+            self.capture,
+            self.device,
+            self.base,
+            self.demo.isChecked(),
+        )
+
+        def acquire():
+            if prior:
+                prior.result()
+            if not self.stop.is_set():
+                capture.run(device, self.stop, base, demo)
+
+        self.pending = self.executor.submit(acquire)
+        self.refresh()
+        self.variables.selectRow(i)
+
+    def update_track(self):
+        c = self.capture
+        self.track_status.setText(f"{c.name} • {c.count} записей")
+        self.status.setText(f"{c.message} • {c.path or ''}")
+        if c.latest:
+            for col in (2, 3):
+                self.variables.item(self.track_row, col).setText(c.latest[col + 2])
+
     def poll(self):
+        if self.capture:
+            self.update_track()
+            if not self.pending.done():
+                return
+            c, self.capture = self.capture, None
+            self.track_btn.setText("Следить за выбранной")
+            error = self.pending.exception()
+            self.pending = None
+            if error:
+                message = f"Ошибка • {error}"
+                if c.hardware:
+                    message += " • Проверьте состояние ядра и DWT"
+            else:
+                message = f"Записей {c.count} • {c.path}"
+            self.disconnect_device(message)
+            return
         if self.pending:
             if not self.pending.done():
                 return
@@ -264,7 +354,7 @@ class Monitor(Window):
                     self.status.setText(
                         "Демо • Подключено"
                         if self.demo.isChecked()
-                        else "ST-Link • Подключено"
+                        else f"ST-Link • SWD {self.device.hz / 1e6:g} МГц"
                     )
                     self.next_read = 0
                 elif self.operation == "read" and self.snapshot is self.plan:
