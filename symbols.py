@@ -1,4 +1,6 @@
 """Read static watch expressions and CMSIS-SVD register descriptions."""
+
+import struct
 from dataclasses import dataclass
 from defusedxml.ElementTree import parse
 from elftools.elf.elffile import ELFFile
@@ -9,6 +11,59 @@ class Point:
     address: int
     size: int
     fmt: str
+    shift: int = 0
+    bits: int = 0
+
+    def extract(self, data):
+        if not self.bits:
+            return data
+        return (int.from_bytes(data, "little") >> self.shift) & ((1 << self.bits) - 1)
+
+    @property
+    def aggregate(self):
+        return self.fmt in ("struct", "union")
+
+    def row(self, name, data, stamp, group=""):
+        if len(data) != self.size:
+            raise IOError(f"Неполное чтение {name}")
+        if self.bits:
+            number = self.extract(data)
+            data = number.to_bytes((self.bits + 7) // 8, "little")
+            if self.fmt == "signed" and number & (1 << (self.bits - 1)):
+                number -= 1 << self.bits
+            value = str(number)
+        elif self.aggregate:
+            value = f"{self.fmt} • {self.size} Б"
+        else:
+            number = struct.unpack("<" + self.fmt, data)[0]
+            value = format(number, ".7g") if self.fmt == "f" else str(number)
+        return (
+            group,
+            stamp,
+            name,
+            f"0x{self.address:08X}",
+            value,
+            "0x" + data[::-1].hex().upper(),
+        )
+
+
+def descendants(points, key):
+    return {n: p for n, p in points.items() if n.startswith(key + ".")}
+
+
+def read_point(device, point):
+    if not point.aggregate:
+        return device.read(point.address, point.size)
+    # Split long reads at the MEM-AP auto-increment boundary.
+    data = bytearray()
+    while len(data) < point.size:
+        address = point.address + len(data)
+        size = min(1024 - address % 1024, point.size - len(data))
+        part = device.read(address, size)
+        if len(part) != size:
+            raise IOError("Неполное чтение объекта")
+        data.extend(part)
+    return bytes(data)
 
 
 _UNSIGNED = {1: "B", 2: "H", 4: "I", 8: "Q"}
@@ -24,8 +79,12 @@ def _type(die):
         if "DW_AT_type" not in die.attributes:
             return None
         die = die.get_DIE_from_attribute("DW_AT_type")
-        if die.tag not in ("DW_TAG_const_type", "DW_TAG_typedef",
-                           "DW_TAG_volatile_type", "DW_TAG_restrict_type"):
+        if die.tag not in (
+            "DW_TAG_const_type",
+            "DW_TAG_typedef",
+            "DW_TAG_volatile_type",
+            "DW_TAG_restrict_type",
+        ):
             return die
 
 
@@ -46,14 +105,64 @@ def _expand(points, name, addr, typ, depth=0):
     if typ is None or depth > 8 or len(points) >= 100000:
         return
     if typ.tag in ("DW_TAG_structure_type", "DW_TAG_union_type"):
+        size = _attr(typ, "byte_size")
+        if isinstance(size, int) and 0 < size <= 65536:
+            points[name] = Point(
+                addr, size, "union" if typ.tag == "DW_TAG_union_type" else "struct"
+            )
         for member in typ.iter_children():
-            if member.tag != "DW_TAG_member" or _attr(member, "bit_size") is not None:
+            if member.tag != "DW_TAG_member":
                 continue
             field = _attr(member, "name")
             offset = _member_offset(_attr(member, "data_member_location", 0))
-            if field and isinstance(offset, int):
-                _expand(points, name + "." + field.decode(errors="replace"),
-                        addr + offset, _type(member), depth + 1)
+            bits = _attr(member, "bit_size")
+            if bits is not None:
+                base = _type(member)
+                if (
+                    not field
+                    or not base
+                    or not isinstance(bits, int)
+                    or not 1 <= bits <= 64
+                ):
+                    continue
+                position = _attr(member, "data_bit_offset")
+                if position is None:
+                    storage = _attr(member, "byte_size", _attr(base, "byte_size"))
+                    msb = _attr(member, "bit_offset")
+                    if not all(isinstance(x, int) for x in (offset, storage, msb)):
+                        continue
+                    position = 8 * (offset + storage) - msb - bits
+                if (
+                    isinstance(position, int)
+                    and isinstance(size, int)
+                    and 0 <= position <= 8 * size - bits
+                ):
+                    byte, shift = divmod(position, 8)
+                    fmt = "signed" if _attr(base, "encoding") in (5, 6) else "unsigned"
+                    points[name + "." + field.decode(errors="replace")] = Point(
+                        addr + byte, (bits + shift + 7) // 8, fmt, shift, bits
+                    )
+                continue
+            if not field and isinstance(offset, int):
+                nested = _type(member)
+                if nested and nested.tag in (
+                    "DW_TAG_structure_type",
+                    "DW_TAG_union_type",
+                ):
+                    outer = points.get(name)
+                    _expand(points, name, addr + offset, nested, depth + 1)
+                    if outer:
+                        points[name] = outer
+                    else:
+                        points.pop(name, None)
+            elif field and isinstance(offset, int):
+                _expand(
+                    points,
+                    name + "." + field.decode(errors="replace"),
+                    addr + offset,
+                    _type(member),
+                    depth + 1,
+                )
         return
     if typ.tag == "DW_TAG_array_type":
         element = _type(typ)
@@ -66,7 +175,9 @@ def _expand(points, name, addr, typ, depth=0):
                 count = upper + 1 if isinstance(upper, int) else 0
             if isinstance(count, int):
                 for i in range(min(count, 256)):
-                    _expand(points, f"{name}[{i}]", addr + i * stride, element, depth + 1)
+                    _expand(
+                        points, f"{name}[{i}]", addr + i * stride, element, depth + 1
+                    )
         return
     size = _attr(typ, "byte_size", 4 if typ.tag == "DW_TAG_pointer_type" else None)
     if size in _UNSIGNED:
@@ -91,8 +202,11 @@ def load_symbols(path: str) -> dict[str, Point]:
         table = elf.get_section_by_name(".symtab")
         if table:
             for sym in table.iter_symbols():
-                if (sym["st_info"]["type"] != "STT_OBJECT" or not sym.name
-                        or sym["st_shndx"] == "SHN_UNDEF"):
+                if (
+                    sym["st_info"]["type"] != "STT_OBJECT"
+                    or not sym.name
+                    or sym["st_shndx"] == "SHN_UNDEF"
+                ):
                     continue
                 addr = sym["st_value"]
                 if sym.name in objects and objects[sym.name][0] != addr:
@@ -124,10 +238,15 @@ def load_symbols(path: str) -> dict[str, Point]:
         for name, (addr, size) in objects.items():
             if size in _UNSIGNED and name not in typed:
                 points[name] = Point(addr, size, _UNSIGNED[size])
-    result = {k: v for k, v in points.items()
-              if k.split(".")[0].split("[")[0] not in ambiguous}
+    result = {
+        k: v
+        for k, v in points.items()
+        if k.split(".")[0].split("[")[0] not in ambiguous
+    }
     if not result:
-        raise ValueError("Нет адресуемых переменных. Включите Debug Information в Keil.")
+        raise ValueError(
+            "Нет адресуемых переменных. Включите Debug Information в Keil."
+        )
     return result
 
 

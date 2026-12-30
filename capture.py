@@ -2,7 +2,7 @@
 
 from contextlib import contextmanager, suppress
 from datetime import datetime
-import struct
+from symbols import read_point
 import time
 from typing import Protocol
 
@@ -100,7 +100,8 @@ def stamp():
 
 
 class Capture:
-    def __init__(self, name, point, hardware):
+    def __init__(self, name, point, hardware, fields=None):
+        self.fields = fields or {}
         self.name, self.point, self.hardware = name, point, hardware
         self.latest = None
         self.count = 0
@@ -155,12 +156,12 @@ class Capture:
                 if not state & HALTED:
                     continue
                 try:
-                    raw = dev.read(p.address, p.size)
+                    raw = read_point(dev, p)
                 finally:
                     resume_hit(dev)
             else:
                 try:
-                    raw = dev.read(p.address, p.size)
+                    raw = read_point(dev, p)
                 except Exception as e:
                     note(f"Разрыв связи • {e} • Повтор без сброса")
                     previous = None
@@ -178,17 +179,17 @@ class Capture:
                         return
                     note("Связь восстановлена")
                     continue
-                if raw == previous:
+                current = p.extract(raw)
+                if current == previous:
                     continue
-                previous = raw
-            row = (
-                "",
-                stamp(),
-                self.name,
-                f"0x{p.address:08X}",
-                str(struct.unpack("<" + p.fmt, raw)[0]),
-                "0x" + raw[::-1].hex().upper(),
-            )
-            log.write([row])
-            self.latest = row
+                previous = current
+            timestamp = stamp()
+            rows = [p.row(self.name, raw, timestamp)]
+            for name, field in self.fields.items():
+                offset = field.address - p.address
+                rows.append(
+                    field.row(name, raw[offset : offset + field.size], timestamp)
+                )
+            log.write(rows)
+            self.latest = rows
             self.count += 1

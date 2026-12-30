@@ -77,3 +77,49 @@ def test_mini_warning():
             dialog.close()
     finally:
         w.close()
+
+
+def test_union_and_fade(tmp_path):
+    from main import sample
+    from unittest.mock import Mock
+
+    app = QApplication.instance() or QApplication([])
+    w = Monitor()
+    try:
+        w.demo.setChecked(True)
+        w.name.setText("sensor")
+        w.add()
+        data = bytes.fromhex("010000000000803f")
+        probe = Mock()
+        probe.read.return_value = data
+        rows = sample(probe, [r for r in w.plan if r[1].startswith("sensor")], w.stop)
+        probe.read.assert_called_once_with(0x20000010, 8)
+        assert rows[-2][4] == "1" and rows[-1][4] == "1065353216"
+        i = w.indices["sensor.data"]
+        w.fold(i, 0)
+        assert w.variables.isRowHidden(i + 1)
+        w.fold(i, 0)
+        assert not w.variables.isRowHidden(i + 1)
+        w.variables.update_value(i, "1", "01")
+        assert not w.variables.flashes
+        w.variables.update_value(i, "2", "02")
+        assert i in w.variables.flashes
+        w.variables.flashes[i] -= 1
+        w.variables.fade()
+        assert not w.variables.flashes
+        from capture import Capture
+        from symbols import descendants
+
+        c = Capture("sensor", w.watch["sensor"], False, descendants(w.watch, "sensor"))
+
+        def read(*args):
+            w.stop.set()
+            return data
+
+        probe.read.side_effect = read
+        c.run(probe, w.stop, tmp_path, True)
+        assert "sensor.data.temp" in (c.path / "variables.txt").read_text(
+            encoding="utf-8"
+        )
+    finally:
+        w.close()

@@ -33,15 +33,48 @@ class SymbolTests(unittest.TestCase):
         self.assertEqual(set(result["A"]), {"CTL0", "CTL1"})
         self.assertEqual(result["B"]["CTL1"], Point(0x40001004, 2, "H"))
 
-    @unittest.skipUnless(sys.platform == "linux" and platform.machine() == "x86_64"
-                         and shutil.which("gcc")
-                         and shutil.which("as") and shutil.which("ld"), "requires GNU x86 tools")
+    @unittest.skipUnless(
+        sys.platform == "linux"
+        and platform.machine() == "x86_64"
+        and shutil.which("gcc")
+        and shutil.which("as")
+        and shutil.which("ld"),
+        "requires GNU x86 tools",
+    )
     def test_elf(self):
-        subprocess.run(["gcc", "-m32", "-gdwarf-4", "-ffreestanding", "-no-pie",
-                        "-nostdlib", "-x", "c", "-", "-o", str(self.file)],
-                       input=b"""volatile struct {int count; float temp;} stats;
-                       unsigned short values[3]; void _start(void) {}""", check=True)
+        subprocess.run(
+            [
+                "gcc",
+                "-m32",
+                "-gdwarf-4",
+                "-ffreestanding",
+                "-no-pie",
+                "-nostdlib",
+                "-x",
+                "c",
+                "-",
+                "-o",
+                str(self.file),
+            ],
+            input=b"""volatile struct {int count; float temp;} stats;
+                       struct { union { unsigned word; float temp; struct {unsigned ready:1; signed error:3;} flags;} data; union {unsigned seq; int alias;}; } sensor;
+                       unsigned short values[3]; void _start(void) {}""",
+            check=True,
+        )
         points = load_symbols(str(self.file))
         self.assertEqual(points["stats.count"].fmt, "i")
-        self.assertEqual(points["stats.temp"], Point(points["stats.count"].address + 4, 4, "f"))
-        self.assertEqual(points["values[2]"], Point(points["values[0]"].address + 4, 2, "H"))
+        self.assertEqual(
+            points["stats.temp"], Point(points["stats.count"].address + 4, 4, "f")
+        )
+        self.assertEqual(
+            points["values[2]"], Point(points["values[0]"].address + 4, 2, "H")
+        )
+
+        self.assertEqual(points["sensor"].fmt, "struct")
+        self.assertEqual(points["sensor.data"].fmt, "union")
+        self.assertEqual(
+            points["sensor.data.temp"].address, points["sensor.data.word"].address
+        )
+        self.assertEqual(points["sensor.seq"].address, points["sensor.alias"].address)
+        error = points["sensor.data.flags.error"]
+        self.assertEqual(error.row("error", bytes([0x0D]), "")[4], "-2")

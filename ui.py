@@ -1,10 +1,26 @@
 """ProbeView desktop interface. All acquisition is handled by the controller."""
+
+import time
 from PySide6.QtCore import QPointF, QSettings, Qt
 from PySide6.QtGui import QColor, QFontDatabase, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QFrame, QHBoxLayout, QHeaderView, QLabel,
-    QLineEdit, QListWidget, QMainWindow, QPushButton, QSizePolicy, QSpinBox,
-    QSplitter, QTableWidget, QVBoxLayout, QWidget,
+    QAbstractItemView,
+    QCheckBox,
+    QComboBox,
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QMainWindow,
+    QPushButton,
+    QSizePolicy,
+    QSpinBox,
+    QSplitter,
+    QTableWidget,
+    QVBoxLayout,
+    QWidget,
 )
 
 
@@ -32,6 +48,7 @@ class Readings(QTableWidget):
     def __init__(self, title, hint):
         super().__init__(0, 4)
         self.hint = hint
+        self.flashes = {}
         self.setHorizontalHeaderLabels([title, "Адрес", "Значение", "HEX"])
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -49,8 +66,42 @@ class Readings(QTableWidget):
         self.setFont(QFontDatabase.systemFont(QFontDatabase.FixedFont))
         self.setMinimumHeight(114)
 
+    def update_value(self, row, value, raw):
+        old = self.item(row, 3).text()
+        if old == raw:
+            return
+        if old != "—":
+            self.flashes[row] = time.monotonic()
+        self.item(row, 2).setText(value)
+        self.item(row, 3).setText(raw)
+
+    def fade(self):
+        if self.flashes:
+            now = time.monotonic()
+            self.flashes = {row: t for row, t in self.flashes.items() if now - t < 0.85}
+            self.viewport().update()
+
     def paintEvent(self, event):
         super().paintEvent(event)
+        if self.flashes:
+            painter = QPainter(self.viewport())
+            now = time.monotonic()
+            for row, t in self.flashes.items():
+                rect = self.visualRect(self.model().index(row, 2)).united(
+                    self.visualRect(self.model().index(row, 3))
+                )
+                if not rect.intersects(event.rect()):
+                    continue
+                intensity = max(0, 1 - (now - t) / 0.85)
+                painter.fillRect(rect, QColor(25, 190, 157, int(65 * intensity)))
+                painter.fillRect(
+                    rect.left(),
+                    rect.top() + 3,
+                    3,
+                    max(0, rect.height() - 6),
+                    QColor(15, 180, 145, int(255 * intensity)),
+                )
+            painter.end()
         if not self.rowCount():
             painter = QPainter(self.viewport())
             painter.setPen(self.palette().placeholderText().color())
@@ -81,8 +132,12 @@ def logo():
     painter.setPen(Qt.NoPen)
     painter.drawRoundedRect(0, 0, 64, 64, 15, 15)
     painter.setPen(QPen(QColor("#082622"), 5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-    painter.drawPolyline([QPointF(x, y) for x, y in
-                          [(10, 39), (21, 39), (21, 20), (37, 20), (37, 44), (53, 44)]])
+    painter.drawPolyline(
+        [
+            QPointF(x, y)
+            for x, y in [(10, 39), (21, 39), (21, 20), (37, 20), (37, 44), (53, 44)]
+        ]
+    )
     painter.end()
     return QIcon(pixmap)
 
@@ -133,10 +188,12 @@ class Window(QMainWindow):
         setup.setMinimumWidth(276)
         sidebar.addWidget(setup)
         settings.addWidget(heading("Подключение"))
-        self.adapter=QComboBox()
+        self.adapter = QComboBox()
         settings.addWidget(self.adapter)
-        self.firmware_btn=QPushButton("Прошивка ST-Link…")
-        self.firmware_btn.setToolTip("Проверка и обновление доступны до подключения к МК")
+        self.firmware_btn = QPushButton("Прошивка ST-Link…")
+        self.firmware_btn.setToolTip(
+            "Проверка и обновление доступны до подключения к МК"
+        )
         settings.addWidget(self.firmware_btn)
         self.reset = QCheckBox("Сброс при подключении")
         self.demo = QCheckBox("Демонстрационный режим")
@@ -155,7 +212,10 @@ class Window(QMainWindow):
         self.svd_btn = QPushButton("SVD")
         self.axf_label = CompactLabel("Файл Keil")
         self.svd_label = CompactLabel("Регистры МК")
-        for button, label in ((self.axf_btn, self.axf_label), (self.svd_btn, self.svd_label)):
+        for button, label in (
+            (self.axf_btn, self.axf_label),
+            (self.svd_btn, self.svd_label),
+        ):
             row = QHBoxLayout()
             button.setFixedWidth(96)
             row.addWidget(button)
@@ -197,19 +257,23 @@ class Window(QMainWindow):
         track = QHBoxLayout()
         self.hardware = QCheckBox("DWT • остановка при записи")
         self.track_btn = QPushButton("Следить за выбранной")
-        self.track_btn.setToolTip("Выберите строку. Отдельная запись одной переменной приостанавливает обычный опрос.")
-        self.track_status=CompactLabel("Опрос без остановки ядра")
+        self.track_btn.setToolTip(
+            "Выберите строку. Отдельная запись одной переменной приостанавливает обычный опрос."
+        )
+        self.track_status = CompactLabel("Опрос без остановки ядра")
         track.addWidget(self.hardware)
-        track.addWidget(self.track_status,1)
+        track.addWidget(self.track_status, 1)
         track.addWidget(self.track_btn)
         upper.addLayout(track)
-        self.interval.setToolTip("Период обычного опроса. Для наблюдения за одной переменной не применяется.")
+        self.interval.setToolTip(
+            "Период обычного опроса. Для наблюдения за одной переменной не применяется."
+        )
         registers, lower = panel()
         tables.addWidget(registers)
         lower.addWidget(heading("Регистры"))
         self.registers = Readings("Регистр", "Отметьте периферию в списке слева")
         lower.addWidget(self.registers)
-        tables.setSizes([325, 315])
+        tables.setSizes([408, 232])
 
         footer = QHBoxLayout()
         self.folder_btn = QPushButton("Папка журналов")
@@ -231,10 +295,22 @@ class Window(QMainWindow):
         self.theme.setText("Светлая тема" if dark else "Тёмная тема")
         if dark:
             bg, card, border, field = "#0e131a", "#171e28", "#303c4b", "#111821"
-            fg, muted, accent, hover, selected = "#edf3fb", "#9aaec3", "#20d5b0", "#243343", "#184c49"
+            fg, muted, accent, hover, selected = (
+                "#edf3fb",
+                "#9aaec3",
+                "#20d5b0",
+                "#243343",
+                "#184c49",
+            )
         else:
             bg, card, border, field = "#edf1f5", "#ffffff", "#d4dde6", "#f6f9fc"
-            fg, muted, accent, hover, selected = "#132232", "#52677b", "#007964", "#e7eef6", "#ccf3e9"
+            fg, muted, accent, hover, selected = (
+                "#132232",
+                "#52677b",
+                "#007964",
+                "#e7eef6",
+                "#ccf3e9",
+            )
         self.setStyleSheet(f"""
             QMainWindow {{ background: {bg}; }}
             QWidget {{ font-size: 13px; color: {fg}; selection-background-color: {selected};

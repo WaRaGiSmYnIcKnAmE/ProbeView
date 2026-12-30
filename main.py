@@ -20,7 +20,7 @@ from capture import Capture
 from firmware_ui import FirmwareDialog
 from PySide6.QtWidgets import QMessageBox
 from recorder import Recorder
-from symbols import Point, load_symbols, load_svd
+from symbols import descendants, read_point, Point, load_symbols, load_svd
 from ui import Window
 
 
@@ -33,6 +33,10 @@ class Demo:
 
     def read(self, address, size):
         tick = int((time.monotonic() - self.start) * 10)
+        if 0x20000010 <= address < 0x20000018:
+            data = struct.pack("<If", tick % 65536, 24 + tick % 50 / 10)
+            start = address - 0x20000010
+            return data[start : start + size]
         if address == 0x20000004:
             return struct.pack("<f", 24 + tick % 50 / 10)
         return struct.pack("<I", (tick + address % 97) % 65536)
@@ -40,22 +44,20 @@ class Demo:
 
 def sample(device, plan, stop):
     rows = []
+    parent = None
     for group, name, point in plan:
         if stop.is_set():
             break
-        stamp = datetime.now().astimezone().isoformat(timespec="milliseconds")
-        data = device.read(point.address, point.size)
-        value = struct.unpack("<" + point.fmt, data)[0]
-        rows.append(
-            (
-                group,
-                stamp,
-                name,
-                f"0x{point.address:08X}",
-                format(value, ".7g") if point.fmt == "f" else str(value),
-                "0x" + data[::-1].hex().upper(),
-            )
-        )
+        if not group and parent and name.startswith(parent + "."):
+            delta = point.address - start
+            data = blob[delta : delta + point.size]
+        else:
+            stamp = datetime.now().astimezone().isoformat(timespec="milliseconds")
+            data = read_point(device, point)
+            parent = None
+            if point.aggregate:
+                parent, start, blob = name, point.address, data
+        rows.append(point.row(name, data, stamp, group))
     return rows
 
 
@@ -96,6 +98,9 @@ class Monitor(Window):
         self.add_btn.clicked.connect(self.add)
         self.name.returnPressed.connect(self.add)
         self.remove_btn.clicked.connect(self.remove)
+        self.variables.cellClicked.connect(self.fold)
+        self.collapsed = set()
+        self.name.setPlaceholderText("Имя переменной, структуры или поля")
         self.peripherals.itemChanged.connect(self.refresh)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.poll)
@@ -119,6 +124,15 @@ class Monitor(Window):
                 )
             }
             self.watch = dict(self.symbols)
+            self.symbols.update(
+                {
+                    "sensor": Point(0x20000010, 8, "struct"),
+                    "sensor.count": Point(0x20000010, 4, "I"),
+                    "sensor.data": Point(0x20000014, 4, "union"),
+                    "sensor.data.temp": Point(0x20000014, 4, "f"),
+                    "sensor.data.bits": Point(0x20000014, 4, "I"),
+                }
+            )
             self.blocks = {
                 "GPIOA": {
                     "IDR": Point(0x40020010, 4, "I"),
@@ -184,16 +198,55 @@ class Monitor(Window):
                 "Имя не найдено • Проверьте AXF и отладочную информацию"
             )
             return
-        self.watch[key] = self.symbols[key]
+        if self.symbols[key].aggregate:
+            fields = descendants(self.symbols, key)
+            for name in (key, *fields):
+                self.watch.pop(name, None)
+            self.watch[key] = self.symbols[key]
+            self.watch.update(fields)
+            self.collapsed.difference_update((key, *fields))
+        else:
+            self.watch[key] = self.symbols[key]
+        self.watch = {n: self.watch[n] for n in self.symbols if n in self.watch}
         self.name.clear()
         self.refresh()
 
     def remove(self):
         for row in self.variables.selectionModel().selectedRows():
-            self.watch.pop(self.variables.item(row.row(), 0).text(), None)
+            key = self.variables.item(row.row(), 0).data(Qt.UserRole)
+            for name in (key, *descendants(self.watch, key)):
+                self.watch.pop(name, None)
         self.refresh()
 
+    def fold(self, row, col):
+        key = self.variables.item(row, 0).data(Qt.UserRole)
+        if col or not self.watch[key].aggregate:
+            return
+        self.collapsed.symmetric_difference_update([key])
+        self.render_tree()
+
+    def render_tree(self):
+        self.collapsed.intersection_update(self.watch)
+        for row, (name, point) in enumerate(self.watch.items()):
+            parts = name.split(".")
+            parents = [
+                ".".join(parts[:i])
+                for i in range(1, len(parts))
+                if ".".join(parts[:i]) in self.watch
+            ]
+            self.variables.setRowHidden(row, any(p in self.collapsed for p in parents))
+            prefix = "  " * len(parents)
+            if point.aggregate:
+                prefix += "▸ " if name in self.collapsed else "▾ "
+            item = self.variables.item(row, 0)
+            item.setData(Qt.UserRole, name)
+            item.setText(prefix + (name[len(parents[-1]) + 1 :] if parents else name))
+            item.setToolTip(name)
+
     def refresh(self):
+        self.variables.flashes.clear()
+        self.registers.flashes.clear()
+        self.indices = {n: i for i, n in enumerate(self.watch)}
         self.plan = [("", n, p) for n, p in self.watch.items()]
         self.plan.extend(
             (g, n, p) for g in self.selected() for n, p in self.blocks[g].items()
@@ -208,6 +261,7 @@ class Monitor(Window):
                 [f"{g}.{n}" if g else n, f"0x{p.address:08X}", "—", "—"]
             ):
                 table.setItem(row, col, QTableWidgetItem(s))
+        self.render_tree()
         self.controls()
 
     def controls(self):
@@ -300,7 +354,7 @@ class Monitor(Window):
         if i < 0:
             self.status.setText("Выберите строку переменной")
             return
-        name = self.variables.item(i, 0).text()
+        name = self.variables.item(i, 0).data(Qt.UserRole)
         hardware = self.hardware.isChecked()
         if (
             hardware
@@ -316,7 +370,12 @@ class Monitor(Window):
             return
         if not self.device or self.operation == "close" or name not in self.watch:
             return
-        self.capture = Capture(name, self.watch[name], hardware)
+        if hardware and self.watch[name].size not in (1, 2, 4):
+            self.status.setText("DWT • выберите поле на 1, 2 или 4 байта")
+            return
+        self.capture = Capture(
+            name, self.watch[name], hardware, descendants(self.watch, name)
+        )
         self.track_row = i
         self.track_btn.setText("Завершить")
         self.operation = "track"
@@ -344,10 +403,12 @@ class Monitor(Window):
         self.track_status.setText(f"{c.name} • {c.count} записей")
         self.status.setText(f"{c.message} • {c.path or ''}")
         if c.latest:
-            for col in (2, 3):
-                self.variables.item(self.track_row, col).setText(c.latest[col + 2])
+            for _, _, name, _, value, raw in c.latest:
+                self.variables.update_value(self.indices[name], value, raw)
 
     def poll(self):
+        self.variables.fade()
+        self.registers.fade()
         if self.capture:
             self.update_track()
             if not self.pending.done():
@@ -386,8 +447,7 @@ class Monitor(Window):
                             if g
                             else (self.variables, i)
                         )
-                        table.item(row, 2).setText(value)
-                        table.item(row, 3).setText(raw)
+                        table.update_value(row, value, raw)
                     if self.log and self.log is self.recording:
                         self.log.write(rows)
             except Exception as e:
