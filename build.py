@@ -15,6 +15,8 @@ if __name__ == "__main__":
             "ProbeView",
             "--collect-all",
             "libusb_package",
+            "--collect-all",
+            "cmsis_pack_manager",
             "--collect-data",
             "pyocd",
             "--copy-metadata",
