@@ -4,19 +4,41 @@ from contextlib import suppress
 from time import monotonic, sleep
 
 
-def _discover():
+PROFILES = {
+    "auto": "ST-Link • Авто",
+    "V2": "ST-Link V2",
+    "mini": "ST-Link V2 Mini • USB-стик",
+    "V2-1": "ST-Link V2-1",
+    "V3": "ST-Link V3",
+}
+
+
+def select_device(devices, profile, serial):
+    version = "V2" if profile == "mini" else profile
+    matches = [
+        d
+        for d in devices
+        if (version == "auto" or d.version_name == version)
+        and (not serial or d.serial_number == serial)
+    ]
+    if not matches:
+        raise ConnectionError(
+            f"{PROFILES[profile]} не найден. Проверьте USB, драйвер и выбранную версию."
+        )
+    if len(matches) != 1:
+        raise ConnectionError(
+            "Оставьте один адаптер выбранной версии. V2 и Mini имеют одинаковый USB ID."
+        )
+    return matches[0]
+
+
+def _discover(profile, serial):
     # Keep USB discovery and pyOCD's target database off the UI startup path.
     from pyocd.probe.stlink.stlink import STLink
     from pyocd.probe.stlink.usb import STLinkUSBInterface
 
     devices = STLinkUSBInterface.get_all_connected_devices()
-    if not devices:
-        raise ConnectionError(
-            "ST-LINK не найден. Проверьте USB, драйвер и закройте другие отладчики."
-        )
-    if len(devices) != 1:
-        raise ConnectionError("Оставьте подключённым только один ST-LINK.")
-    device = devices[0]
+    device = select_device(devices, profile, serial)
     return device, STLink(device)
 
 
@@ -36,7 +58,8 @@ def _power_up(link):
 class Probe:
     """Use from one worker thread. A reset requires a physical NRST wire."""
 
-    def __init__(self):
+    def __init__(self, profile="auto"):
+        self.profile = profile
         self.serial = None
         self._link = None
         self._device = None
@@ -44,13 +67,19 @@ class Probe:
     def open(self, reset: bool = False) -> None:
         if self._link is not None:
             raise RuntimeError("ST-LINK уже подключён.")
-        device, link = _discover()
+        device, link = _discover(self.profile, self.serial)
         try:
             link.open()
             self._device, self._link = device, link
             if self.serial and self.serial != link.serial_number:
                 raise ConnectionError("Ожидание исходного ST-LINK")
             self.serial = link.serial_number
+            self.version = f"{device.version_name} • {link.version_str}"
+            if self.profile == "mini":
+                if link.hw_version != 2:
+                    raise ConnectionError("Для Mini требуется совместимая прошивка V2")
+                self._open_mini(link, reset)
+                return
             if link.hw_version >= 3:
                 _, rates = link.get_com_frequencies(link.Protocol.SWD)
                 if not rates or max(rates) <= 0:
@@ -77,6 +106,35 @@ class Probe:
                 elif device.is_open:
                     device.close()
             raise
+
+    def _open_mini(self, link, reset):
+        from pyocd.probe.stlink.constants import SWD_FREQ_MAP
+
+        # Some V2 sticks cannot sustain the fastest clock. Verify before accepting it.
+        rates = sorted(SWD_FREQ_MAP, reverse=True)
+        for rate in rates:
+            try:
+                link.set_swd_frequency(rate)
+                link.enter_debug(link.Protocol.SWD)
+                if reset:
+                    reset = False
+                    try:
+                        link.target_reset()
+                    except Exception as e:
+                        raise ConnectionError("Mini не подтвердил сброс NRST") from e
+                    sleep(0.1)
+                _power_up(link)
+                link.open_ap(0)
+                cpuid = int.from_bytes(self.read(0xE000ED00, 4), "little")
+                if cpuid >> 24 != 0x41:
+                    raise ValueError("Нет корректного CPUID Cortex-M")
+                self.hz = rate
+                return
+            except ConnectionError:
+                raise
+            except Exception as e:
+                if rate == rates[-1]:
+                    raise RuntimeError(f"Mini не установил связь SWD • {e}") from e
 
     def read(self, address: int, size: int) -> bytes:
         link = self._link

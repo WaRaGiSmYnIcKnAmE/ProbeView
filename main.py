@@ -15,8 +15,9 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
 )
 
-from probe import Probe
+from probe import Probe, PROFILES
 from capture import Capture
+from firmware_ui import FirmwareDialog
 from PySide6.QtWidgets import QMessageBox
 from recorder import Recorder
 from symbols import Point, load_symbols, load_svd
@@ -61,6 +62,17 @@ def sample(device, plan, stop):
 class Monitor(Window):
     def __init__(self):
         super().__init__()
+        for key, label in PROFILES.items():
+            self.adapter.addItem(label, key)
+        self.adapter.setCurrentIndex(
+            max(0, self.adapter.findData(self.preferences.value("adapter", "auto")))
+        )
+        self.adapter.currentIndexChanged.connect(
+            lambda: self.preferences.setValue("adapter", self.adapter.currentData())
+        )
+        self.adapter.setToolTip(
+            "Mini • V2-совместимый USB-стик, прошивка от V2J24. Сначала максимальная частота, затем ниже при ошибках связи."
+        )
         self.executor = ThreadPoolExecutor(max_workers=1)
         self.pending = self.device = self.log = None
         self.stop = Event()
@@ -74,6 +86,7 @@ class Monitor(Window):
         self.base = Path.home() / "ProbeView"
         self.folder_label.setText(str(self.base))
         self.symbols, self.blocks, self.watch = {}, {}, {}
+        self.firmware_btn.clicked.connect(self.firmware)
         self.connect_btn.clicked.connect(self.toggle)
         self.log_btn.clicked.connect(self.record)
         self.folder_btn.clicked.connect(self.folder)
@@ -89,6 +102,11 @@ class Monitor(Window):
         self.timer.start(20)
         self.next_read = 0
         self.mode(self.demo.isChecked())
+
+    def firmware(self):
+        dialog = FirmwareDialog(self, self.adapter.currentData(), self.executor)
+        dialog.exec()
+        dialog.deleteLater()
 
     def mode(self, demo):
         self.hardware.setChecked(False)
@@ -203,6 +221,8 @@ class Monitor(Window):
         self.interval.setEnabled(not self.capture)
         self.connect_btn.setEnabled(not busy)
         self.connect_btn.setText("Отключить" if online else "Подключить")
+        self.firmware_btn.setEnabled(not online and not self.demo.isChecked())
+        self.adapter.setEnabled(not online and not self.demo.isChecked())
         self.demo.setEnabled(not online)
         self.reset.setEnabled(not online and not self.demo.isChecked())
         self.log_btn.setEnabled(online and not busy and bool(self.plan))
@@ -252,7 +272,9 @@ class Monitor(Window):
             self.disconnect_device("Отключено")
             return
         self.stop.clear()
-        self.device = Demo() if self.demo.isChecked() else Probe()
+        self.device = (
+            Demo() if self.demo.isChecked() else Probe(self.adapter.currentData())
+        )
         self.operation = "open"
         self.pending = self.executor.submit(self.device.open, self.reset.isChecked())
         self.status.setText("Подключение…")
@@ -354,7 +376,7 @@ class Monitor(Window):
                     self.status.setText(
                         "Демо • Подключено"
                         if self.demo.isChecked()
-                        else f"ST-Link • SWD {self.device.hz / 1e6:g} МГц"
+                        else f"ST-Link {self.device.version} • SWD {self.device.hz / 1e6:g} МГц"
                     )
                     self.next_read = 0
                 elif self.operation == "read" and self.snapshot is self.plan:

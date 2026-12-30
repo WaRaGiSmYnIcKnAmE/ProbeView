@@ -33,13 +33,47 @@ def test_sessions(tmp_path):
         assert len(list(tmp_path.iterdir())) == 2
         w.variables.selectRow(0)
         w.track_btn.click()
-        wait(lambda:w.capture and w.capture.count>=2)
+        wait(lambda: w.capture and w.capture.count >= 2)
         w.track_btn.click()
-        wait(lambda:w.device is None)
-        assert len(list(tmp_path.iterdir()))==3
+        wait(lambda: w.device is None)
+        assert len(list(tmp_path.iterdir())) == 3
         w.connect_btn.click()
         wait(w.log_btn.isEnabled)
         w.connect_btn.click()
         wait(lambda: w.device is None)
+    finally:
+        w.close()
+
+
+def test_mini_warning():
+    from unittest.mock import patch
+    from firmware_ui import FirmwareDialog, QMessageBox
+
+    app = QApplication.instance() or QApplication([])
+    w = Monitor()
+    try:
+        with patch("firmware_ui.check", return_value="Mini"):
+            dialog = FirmwareDialog(w, "mini", w.executor)
+            dialog.pending.result(timeout=3)
+            dialog.result()
+            assert dialog.upgrade.isEnabled()
+            with (
+                patch.object(
+                    QMessageBox, "warning", return_value=QMessageBox.No
+                ) as warning,
+                patch("firmware_ui.QFileDialog.getOpenFileName") as choose,
+            ):
+                dialog.upgrade.click()
+                warning.assert_called_once()
+                choose.assert_not_called()
+            with (
+                patch.object(QMessageBox, "warning", return_value=QMessageBox.Yes),
+                patch(
+                    "firmware_ui.QFileDialog.getOpenFileName", return_value=("", "")
+                ) as choose,
+            ):
+                dialog.upgrade.click()
+                choose.assert_called_once()
+            dialog.close()
     finally:
         w.close()

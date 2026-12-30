@@ -2,7 +2,7 @@
 from PySide6.QtCore import QPointF, QSettings, Qt
 from PySide6.QtGui import QColor, QFontDatabase, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QFrame, QHBoxLayout, QHeaderView, QLabel,
+    QAbstractItemView, QCheckBox, QComboBox, QFrame, QHBoxLayout, QHeaderView, QLabel,
     QLineEdit, QListWidget, QMainWindow, QPushButton, QSizePolicy, QSpinBox,
     QSplitter, QTableWidget, QVBoxLayout, QWidget,
 )
@@ -133,6 +133,11 @@ class Window(QMainWindow):
         setup.setMinimumWidth(276)
         sidebar.addWidget(setup)
         settings.addWidget(heading("Подключение"))
+        self.adapter=QComboBox()
+        settings.addWidget(self.adapter)
+        self.firmware_btn=QPushButton("Прошивка ST-Link…")
+        self.firmware_btn.setToolTip("Проверка и обновление доступны до подключения к МК")
+        settings.addWidget(self.firmware_btn)
         self.reset = QCheckBox("Сброс при подключении")
         self.demo = QCheckBox("Демонстрационный режим")
         settings.addWidget(self.reset)
@@ -238,7 +243,7 @@ class Window(QMainWindow):
             QFrame#panel {{ background: {card}; border: 1px solid {border}; border-radius: 12px; }}
             QLabel#heading {{ font-size: 16px; font-weight: 600; }}
             QLabel#brand {{ font-size: 22px; font-weight: 700; }}
-            QPushButton, QLineEdit, QSpinBox {{
+            QPushButton, QLineEdit, QSpinBox, QComboBox, QComboBox QAbstractItemView {{
                 border-radius: 6px; border: 1px solid {border}; background: {field};
                 padding: 6px 10px; min-height: 20px;
             }}
