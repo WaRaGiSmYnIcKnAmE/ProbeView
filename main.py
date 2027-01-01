@@ -18,6 +18,9 @@ from PySide6.QtWidgets import (
 )
 
 from probe import Probe, PROFILES
+import adapters
+from sessions import Live
+from PySide6.QtWidgets import QMenu, QPushButton
 from capture import Capture
 from trace_ring import TraceRing
 from keil_ui import open_project
@@ -84,7 +87,10 @@ def reconnect(device, stop):
 class Monitor(Window):
     def __init__(self):
         super().__init__()
-        for key, label in PROFILES.items():
+        self.live = Live()
+        self.dialogs = {}
+        self.make_tools()
+        for key, label in {**PROFILES, **adapters.PROFILES}.items():
             self.adapter.addItem(label, key)
         self.adapter.setCurrentIndex(
             max(0, self.adapter.findData(self.preferences.value("adapter", "auto")))
@@ -134,12 +140,17 @@ class Monitor(Window):
         self.timer.start(20)
         self.next_read = 0
         self.mode(self.demo.isChecked())
+        self.adapter.currentIndexChanged.connect(self.sync_adapter)
+        self.sync_adapter()
 
     def select_ring(self, checked):
         if checked:
             self.hardware.setChecked(False)
         self.hardware.setEnabled(
-            not checked and not self.capture and not self.demo.isChecked()
+            not checked
+            and not self.capture
+            and not self.demo.isChecked()
+            and self.adapter.currentData() != "openocd"
         )
         self.track_status.setText("PV_TRACE" if checked else "Опрос без остановки ядра")
 
@@ -160,6 +171,47 @@ class Monitor(Window):
                 self.settings_key, '{"enabled":true,"learn":24,"rules":{}}'
             )
         )
+
+    def sync_adapter(self):
+        if self.adapter.currentData() == "openocd":
+            self.hardware.setChecked(False)
+            self.reset.setChecked(False)
+        self.controls()
+
+    def make_tools(self):
+        from scope import ScopeDialog
+        from generator import GeneratorDialog
+
+        tools = QMenu(self)
+        self.tools_btn = QPushButton("Инструменты")
+        self.tools_btn.setMenu(tools)
+        self.topbar.insertWidget(self.topbar.indexOf(self.theme), self.tools_btn)
+        self.tool_actions = {}
+
+        def add(title, cls):
+            action = tools.addAction(title)
+            self.tool_actions[title] = action
+            action.triggered.connect(lambda: self.show_tool(cls))
+            return action
+
+        add("Осциллограф", ScopeDialog)
+        tools.addSeparator()
+        add("Генератор кода Keil", GeneratorDialog)
+
+    def show_tool(self, cls):
+        dialog = self.dialogs.get(cls)
+        if dialog is None:
+            try:
+                dialog = cls(self)
+            except Exception as e:
+                QMessageBox.warning(self, "Инструменты", str(e))
+                return
+            self.dialogs[cls] = dialog
+            dialog.setAttribute(Qt.WA_DeleteOnClose)
+            dialog.destroyed.connect(lambda *_: self.dialogs.pop(cls, None))
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
 
     def show_analysis(self):
         dialog = AnalysisDialog(self)
@@ -340,17 +392,28 @@ class Monitor(Window):
         )
         self.ring.setEnabled(not self.capture and not self.demo.isChecked())
         self.hardware.setEnabled(
-            not self.capture and not self.demo.isChecked() and not self.ring.isChecked()
+            not self.capture
+            and not self.demo.isChecked()
+            and not self.ring.isChecked()
+            and self.adapter.currentData() != "openocd"
         )
         self.keil_btn.setEnabled(not online and not self.demo.isChecked())
         self.interval.setEnabled(not self.capture)
         recovering = self.pending is not None and self.operation == "recover"
         self.connect_btn.setEnabled(not busy or recovering)
         self.connect_btn.setText("Отключить" if online else "Подключить")
-        self.firmware_btn.setEnabled(not online and not self.demo.isChecked())
+        self.firmware_btn.setEnabled(
+            not online
+            and not self.demo.isChecked()
+            and self.adapter.currentData() in PROFILES
+        )
         self.adapter.setEnabled(not online and not self.demo.isChecked())
         self.demo.setEnabled(not online)
-        self.reset.setEnabled(not online and not self.demo.isChecked())
+        self.reset.setEnabled(
+            not online
+            and not self.demo.isChecked()
+            and self.adapter.currentData() != "openocd"
+        )
         self.log_btn.setEnabled(online and (not busy or recovering) and bool(self.plan))
         self.log_btn.setText("Остановить" if self.log else "Начать запись")
         for w in [
@@ -405,13 +468,26 @@ class Monitor(Window):
             self.disconnect_device("Отключено")
             return
         self.stop.clear()
-        self.device = (
-            Demo() if self.demo.isChecked() else Probe(self.adapter.currentData())
-        )
+        self.live.clear()
+        key = self.adapter.currentData()
+        try:
+            self.device = (
+                Demo()
+                if self.demo.isChecked()
+                else (Probe(key) if key in PROFILES else adapters.create(key))
+            )
+        except Exception as e:
+            self.status.setText(str(e))
+            return
         self.operation = "open"
         self.pending = self.executor.submit(self.device.open, self.reset.isChecked())
         self.status.setText("Подключение…")
         self.controls()
+
+    def connection_label(self):
+        d = self.device
+        model = ("ST-Link " if isinstance(d, Probe) else "") + d.version
+        return model + (f" • SWD {d.hz / 1e6:g} МГц" if d.hz else "")
 
     def disconnect_device(self, message):
         self.stop.set()
@@ -469,6 +545,8 @@ class Monitor(Window):
                 self.capture = None
                 self.status.setText(str(e))
                 return
+        self.live.clear()
+        self.capture.live = self.live
         self.capture.config = self.session_config()
         self.track_row = i
         self.track_btn.setText("Завершить")
@@ -546,10 +624,11 @@ class Monitor(Window):
                     self.status.setText(
                         "Демо • Подключено"
                         if self.demo.isChecked()
-                        else f"ST-Link {self.device.version} • SWD {self.device.hz / 1e6:g} МГц"
+                        else self.connection_label()
                     )
                     self.next_read = 0
                 elif self.operation == "read" and self.snapshot is self.plan:
+                    self.live.publish(rows)
                     for i, (g, _, _, _, value, raw) in enumerate(rows):
                         table, row = (
                             (self.registers, i - len(self.watch))
@@ -563,6 +642,7 @@ class Monitor(Window):
                 if self.device:
                     if self.log and self.log.analysis and future.exception():
                         try:
+                            self.live.publish([])
                             self.log.analysis.gap(str(e))
                             if self.operation == "read":
                                 self.operation = "recover"
