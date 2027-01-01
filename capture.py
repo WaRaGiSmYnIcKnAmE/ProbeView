@@ -104,6 +104,7 @@ def stamp():
 class Capture:
     def __init__(self, name, point, hardware, fields=None):
         self.config = self.analysis = None
+        self.live = None
         self.ring = None
         self.rate = 0
         self.longest = 0
@@ -191,6 +192,8 @@ class Capture:
                         self.analysis.tick(now)
                     continue
                 if kind != "data":
+                    if kind == "gap" and self.live:
+                        self.live.publish([], now)
                     if kind == "gap" and self.analysis:
                         self.analysis.gap(data)
                     note(data)
@@ -211,6 +214,8 @@ class Capture:
                     rows.append(
                         field.row(name, raw[offset : offset + field.size], timestamp)
                     )
+                if self.live:
+                    self.live.publish(rows, now)
                 log.write(rows, now)
                 self.latest = rows
                 self.count += 1

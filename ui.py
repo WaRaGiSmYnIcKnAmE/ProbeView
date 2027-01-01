@@ -156,7 +156,7 @@ class Window(QMainWindow):
         page.setContentsMargins(20, 16, 20, 16)
         page.setSpacing(14)
 
-        bar = QHBoxLayout()
+        bar = self.topbar = QHBoxLayout()
         bar.setSpacing(10)
         badge = QLabel()
         badge.setPixmap(icon.pixmap(32, 32))
@@ -321,6 +321,10 @@ class Window(QMainWindow):
                 "#ccf3e9",
             )
         self.setStyleSheet(f"""
+            QMenu {{background:{card}; border:1px solid {border}; padding:5px;}}
+            QMenu::item {{padding:7px 24px 7px 12px;}}
+            QMenu::item:selected {{background:{selected};}}
+            QMenu::separator {{height:1px; background:{border}; margin:4px;}}
             QMainWindow, QDialog, QMessageBox {{ background: {bg}; }}
             QWidget {{ font-size: 13px; color: {fg}; selection-background-color: {selected};
                        selection-color: {fg}; }}
@@ -328,7 +332,7 @@ class Window(QMainWindow):
             QFrame#panel {{ background: {card}; border: 1px solid {border}; border-radius: 12px; }}
             QLabel#heading {{ font-size: 16px; font-weight: 600; }}
             QLabel#brand {{ font-size: 22px; font-weight: 700; }}
-            QPushButton, QLineEdit, QSpinBox, QComboBox, QComboBox QAbstractItemView {{
+            QPushButton, QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QComboBox QAbstractItemView {{
                 border-radius: 6px; border: 1px solid {border}; background: {field};
                 padding: 6px 10px; min-height: 20px;
             }}

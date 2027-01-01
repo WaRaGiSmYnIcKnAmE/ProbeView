@@ -17,6 +17,12 @@ if __name__ == "__main__":
             "--collect-all",
             "libusb_package",
             "--collect-all",
+            "pylink",
+            "--collect-submodules",
+            "pyocd.probe.pydapaccess.interface",
+            "--add-data",
+            "probeview_trace.h:.",
+            "--collect-all",
             "cmsis_pack_manager",
             "--collect-data",
             "pyocd",
@@ -65,3 +71,5 @@ if __name__ == "__main__":
     with ZipFile(archive, "a") as out:
         out.write("probeview_trace.h")
         out.write("KEIL.md")
+        for guide in Path("docs").glob("*.md"):
+            out.write(guide)

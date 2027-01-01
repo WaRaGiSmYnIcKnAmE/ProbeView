@@ -32,6 +32,10 @@ class Signal:
         self.last = self.changed = None
         self.active = set()
 
+    def exclude_pause(self, duration):
+        if self.changed is not None:
+            self.changed += duration
+
     def learn(self):
         steps, periods, values = zip(*self.training)
         typical = median(periods)
@@ -157,6 +161,10 @@ class Analysis:
         self.started = self.stamp()
         self.signals = {}
         self.counts = Counter()
+        from triggers import Trigger
+
+        self.condition = Trigger(config.get("trigger", {}))
+        self.triggered = False
         self.gaps = 0
         self.total = self.trained = self.samples = 0
         self.recent = ()
@@ -179,7 +187,7 @@ class Analysis:
         return f"Аномалии {self.total}  •  Обучено {self.trained}/{len(self.signals)}  •  Разрывы {self.gaps}"
 
     def event(self, key, kind, reason, now, stamp):
-        if now - self.cooldown.get((key, kind), -math.inf) < 5:
+        if kind != "Условие" and now - self.cooldown.get((key, kind), -math.inf) < 5:
             self.suppressed += 1
             return
         self.cooldown[key, kind] = now
@@ -226,9 +234,18 @@ class Analysis:
 <text x="30" y="265">−60 с</text><text x="630" y="265">Событие</text><text x="890" y="265">+30 с</text></g>
 <path d="M630 40V242" stroke="#ff9666"/><polyline fill="none" stroke="#24ceae" stroke-width="2" points="{coords}"/></svg>'''
             (self.incident / "graph.svg").write_text(svg, encoding="utf-8")
+        from cause import explain
+
+        try:
+            (self.incident / "causes.txt").write_text(
+                explain(self.incident), encoding="utf-8"
+            )
+        except (ValueError, OSError, OverflowError) as error:
+            self.stream.write(f"{self.stamp()}\tReport\tОшибка отчёта\t{error}\n")
         self.incident = None
 
     def gap(self, reason):
+        self.condition.reset()
         self.gaps += 1
         self.finish_incident()
         self.history.clear()
@@ -263,6 +280,11 @@ class Analysis:
             except ValueError:
                 continue
         self.samples += 1
+        reason = self.condition.check(values)
+        self.triggered = bool(reason)
+        if reason:
+            key = min(self.condition.names, default="Триггер")
+            self.event(key, "Условие", reason, now, stamps.get(key, self.stamp()))
         for key, v in values.items():
             if key not in self.signals:
                 self.signals[key] = Signal(
