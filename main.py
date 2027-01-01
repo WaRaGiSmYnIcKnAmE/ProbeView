@@ -20,6 +20,9 @@ from PySide6.QtWidgets import (
 from probe import Probe, PROFILES
 import adapters
 from sessions import Live
+from triggers import TriggerDialog, Trigger
+from analysis_engine import channel
+from diagnostics import SnapshotTask
 from PySide6.QtWidgets import QMenu, QPushButton
 from capture import Capture
 from trace_ring import TraceRing
@@ -50,7 +53,7 @@ class Demo:
         return struct.pack("<I", (tick + address % 97) % 65536)
 
 
-def sample(device, plan, stop):
+def sample(device, plan, stop, check_fault=False):
     rows = []
     parent = None
     for group, name, point in plan:
@@ -66,6 +69,8 @@ def sample(device, plan, stop):
             if point.aggregate:
                 parent, start, blob = name, point.address, data
         rows.append(point.row(name, data, stamp, group))
+    if check_fault and not stop.is_set():
+        return rows, int.from_bytes(device.read(0xE000ED04, 4), "little") & 511 == 3
     return rows
 
 
@@ -87,6 +92,9 @@ def reconnect(device, stop):
 class Monitor(Window):
     def __init__(self):
         super().__init__()
+        self.diagnostic = SnapshotTask()
+        self.trigger_config = {}
+        self.fault_active = False
         self.live = Live()
         self.dialogs = {}
         self.make_tools()
@@ -155,7 +163,7 @@ class Monitor(Window):
         self.track_status.setText("PV_TRACE" if checked else "Опрос без остановки ядра")
 
     def session_config(self):
-        cfg = dict(self.config)
+        cfg = dict(self.config, trigger=dict(self.trigger_config))
         cfg["rules"] = dict(self.config["rules"])
         if not self.demo.isChecked() and len(self.sources) > 2:
             cfg["keil"] = self.sources[2:]
@@ -180,6 +188,11 @@ class Monitor(Window):
 
     def make_tools(self):
         from scope import ScopeDialog
+        from telemetry import TelemetryDialog
+        from replay import ReplayDialog
+        from sleep_report import SleepDialog
+        from fault import FaultDialog
+        from cause import CauseDialog
         from generator import GeneratorDialog
 
         tools = QMenu(self)
@@ -195,8 +208,74 @@ class Monitor(Window):
             return action
 
         add("Осциллограф", ScopeDialog)
+        self.trigger_action = tools.addAction("Условный триггер…")
+        self.trigger_action.triggered.connect(self.edit_trigger)
+        self.cpu_action = tools.addAction("Снимок ядра при аномалии")
+        self.cpu_action.setCheckable(True)
+        self.cpu_action.triggered.connect(self.enable_cpu)
+        tools.addSeparator()
+        add("Воспроизведение сеанса", ReplayDialog)
+        add("Сон и пробуждения", SleepDialog)
+        add("Разбор HardFault", FaultDialog)
+        add("Причины аномалий", CauseDialog)
         tools.addSeparator()
         add("Генератор кода Keil", GeneratorDialog)
+        add("Телеметрия UART / USB CDC", TelemetryDialog)
+        self.resume_btn = QPushButton("Продолжить МК")
+        self.resume_btn.clicked.connect(self.diagnostic.release.set)
+        self.topbar.insertWidget(self.topbar.indexOf(self.tools_btn), self.resume_btn)
+        self.resume_btn.hide()
+
+    def edit_trigger(self):
+        d = TriggerDialog(self)
+        d.exec()
+        d.deleteLater()
+
+    def enable_cpu(self, on):
+        if (
+            on
+            and QMessageBox.warning(
+                self,
+                "Чёрный ящик",
+                "Во время обычной записи ProbeView опрашивает ICSR и при аномалии кратко останавливает ядро для чтения регистров и стека. Это меняет тайминги и может вызвать сброс watchdog. Включить?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            != QMessageBox.Yes
+        ):
+            self.cpu_action.setChecked(False)
+
+    def verify_trigger(self, keys, single=False):
+        if not self.trigger_config:
+            return True
+        missing = Trigger(self.trigger_config).names - set(keys)
+        if missing or not self.config["enabled"]:
+            self.status.setText(
+                "Для триггера включите анализ и добавьте все каналы • "
+                + ", ".join(sorted(missing))
+            )
+            return False
+        if self.trigger_config.get("halt"):
+            if (
+                single
+                or self.demo.isChecked()
+                or self.adapter.currentData() == "openocd"
+            ):
+                self.status.setText(
+                    "Отключите остановку в настройках триггера для этого режима"
+                )
+                return False
+            return (
+                QMessageBox.warning(
+                    self,
+                    "Остановка ядра",
+                    "При выполнении условия программа остановит МК до нажатия «Продолжить МК». Возможен сброс watchdog. Разрешить?",
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.No,
+                )
+                == QMessageBox.Yes
+            )
+        return True
 
     def show_tool(self, cls):
         dialog = self.dialogs.get(cls)
@@ -225,6 +304,7 @@ class Monitor(Window):
         dialog.deleteLater()
 
     def mode(self, demo):
+        self.trigger_config = {}
         self.read_config()
         self.ring.setChecked(False)
         self.hardware.setChecked(False)
@@ -397,6 +477,13 @@ class Monitor(Window):
             and not self.ring.isChecked()
             and self.adapter.currentData() != "openocd"
         )
+        self.trigger_action.setEnabled(not self.log and not self.capture and not busy)
+        cpu_ok = not self.demo.isChecked() and self.adapter.currentData() != "openocd"
+        self.cpu_action.setEnabled(
+            cpu_ok and not self.log and not self.capture and not busy
+        )
+        if not cpu_ok:
+            self.cpu_action.setChecked(False)
         self.keil_btn.setEnabled(not online and not self.demo.isChecked())
         self.interval.setEnabled(not self.capture)
         recovering = self.pending is not None and self.operation == "recover"
@@ -450,6 +537,16 @@ class Monitor(Window):
                 self.finish_log()
                 self.status.setText(f"Сохранено • {path}")
             else:
+                if not self.verify_trigger(
+                    channel(g, k) for g, k, p in self.plan if not p.aggregate
+                ):
+                    return
+                if not self.device or self.operation == "close":
+                    return
+                if self.cpu_action.isChecked() and not self.config["enabled"]:
+                    self.status.setText("Для снимков ядра включите анализ аномалий")
+                    return
+                self.fault_active = False
                 self.log = Recorder(
                     self.base,
                     ["", *self.selected()],
@@ -495,6 +592,7 @@ class Monitor(Window):
             self.finish_log()
         except OSError as e:
             message += f" • {e}"
+        self.cpu_action.setChecked(False)
         self.operation = "close"
         self.pending = self.executor.submit(self.device.close)
         self.status.setText(message)
@@ -527,6 +625,8 @@ class Monitor(Window):
             return
         if hardware and self.watch[name].size not in (1, 2, 4):
             self.status.setText("DWT • выберите поле на 1, 2 или 4 байта")
+            return
+        if not self.verify_trigger([name, *descendants(self.watch, name)], True):
             return
         self.capture = Capture(
             name, self.watch[name], hardware, descendants(self.watch, name)
@@ -582,6 +682,9 @@ class Monitor(Window):
                 self.variables.update_value(self.indices[name], value, raw)
 
     def poll(self):
+        self.resume_btn.setVisible(self.diagnostic.paused.is_set())
+        if self.diagnostic.paused.is_set():
+            self.status.setText("Ядро остановлено по условию")
         if self.capture:
             self.analysis = self.capture.analysis
         label = (
@@ -617,7 +720,13 @@ class Monitor(Window):
                 self.device = None
             try:
                 rows = future.result()
-                if self.operation == "recover":
+                if self.operation == "snapshot":
+                    self.status.setText(f"Снимок ядра • {rows}")
+                    self.live.publish([])
+                    if self.analysis:
+                        for signal in self.analysis.signals.values():
+                            signal.reset()
+                elif self.operation == "recover":
                     self.status.setText("SWD восстановлена • Запись продолжается")
                     self.next_read = 0
                 elif self.operation == "open":
@@ -628,6 +737,10 @@ class Monitor(Window):
                     )
                     self.next_read = 0
                 elif self.operation == "read" and self.snapshot is self.plan:
+                    if isinstance(rows, tuple):
+                        rows, fault = rows
+                    else:
+                        fault = False
                     self.live.publish(rows)
                     for i, (g, _, _, _, value, raw) in enumerate(rows):
                         table, row = (
@@ -637,7 +750,38 @@ class Monitor(Window):
                         )
                         table.update_value(row, value, raw)
                     if self.log and self.log is self.recording:
+                        a = self.log.analysis
+                        before = a.total if a else 0
                         self.log.write(rows)
+                        if a and fault and not self.fault_active:
+                            a.event(
+                                "ICSR",
+                                "HardFault",
+                                "Активно исключение 3",
+                                time.monotonic(),
+                                a.stamp(),
+                            )
+                        self.fault_active = fault
+                        hold = bool(
+                            a and a.triggered and self.trigger_config.get("halt")
+                        )
+                        if a and (
+                            hold or (self.cpu_action.isChecked() and a.total > before)
+                        ):
+                            directory = (
+                                a.incident or self.log.path
+                            ) / f"CPU_{a.total:05d}"
+                            self.operation = "snapshot"
+                            self.diagnostic.release.clear()
+                            self.pending = self.executor.submit(
+                                self.diagnostic.run,
+                                self.device,
+                                directory,
+                                self.sources[0],
+                                hold,
+                            )
+                            self.controls()
+                            return
             except Exception as e:
                 if self.device:
                     if self.log and self.log.analysis and future.exception():
@@ -668,11 +812,18 @@ class Monitor(Window):
             self.snapshot, self.recording = self.plan, self.log
             self.operation = "read"
             self.pending = self.executor.submit(
-                sample, self.device, self.plan, self.stop
+                sample,
+                self.device,
+                self.plan,
+                self.stop,
+                bool(self.log and self.log.analysis and self.cpu_action.isChecked()),
             )
 
     def closeEvent(self, event):
         self.timer.stop()
+        self.diagnostic.release.set()
+        for d in list(self.dialogs.values()):
+            d.close()
         self.stop.set()
         if self.device and self.operation != "close":
             self.executor.submit(self.device.close)

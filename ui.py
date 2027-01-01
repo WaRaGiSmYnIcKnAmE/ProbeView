@@ -332,7 +332,7 @@ class Window(QMainWindow):
             QFrame#panel {{ background: {card}; border: 1px solid {border}; border-radius: 12px; }}
             QLabel#heading {{ font-size: 16px; font-weight: 600; }}
             QLabel#brand {{ font-size: 22px; font-weight: 700; }}
-            QPushButton, QLineEdit, QSpinBox, QComboBox, QComboBox QAbstractItemView {{
+            QPushButton, QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QComboBox QAbstractItemView {{
                 border-radius: 6px; border: 1px solid {border}; background: {field};
                 padding: 6px 10px; min-height: 20px;
             }}
