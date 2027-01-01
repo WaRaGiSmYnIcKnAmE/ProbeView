@@ -1,10 +1,10 @@
 """Prioritise checks from ProbeView evidence without treating timing as causality."""
 
-from datetime import datetime
 import json
 import math
-from pathlib import Path
 import re
+from datetime import datetime
+from pathlib import Path
 
 from PySide6.QtWidgets import (
     QComboBox,
@@ -155,7 +155,7 @@ def explain(folder: Path) -> str:
     facts.extend(line for _, line in sorted(recent)[:8])
     if not changes:
         facts.append("В доступной предыстории нет различимых изменений.")
-    cpu = list(sorted(folder.glob("CPU_*/cpu.json")))[:4]
+    cpu = sorted(folder.glob("CPU_*/cpu.json"))[:4]
     if (folder / "cpu.json").is_file():
         cpu.append(folder / "cpu.json")
     for path in cpu:
