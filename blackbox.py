@@ -1,14 +1,13 @@
 """Opt-in Cortex-M core snapshot. Run exclusively on the probe thread."""
 
+import json
+import struct
 from bisect import bisect_left
 from datetime import datetime
-import json
 from pathlib import Path
-import struct
 from time import monotonic
 
 from elftools.elf.elffile import ELFFile
-
 
 DHCSR, DCRSR, DCRDR = 0xE000EDF0, 0xE000EDF4, 0xE000EDF8
 DFSR, CPUID = 0xE000ED30, 0xE000ED00
@@ -73,15 +72,15 @@ def _halt(dev):
 def _collect(dev, cpuid, prior):
     warnings = []
     regs, stacks = {}, {}
-    report = dict(
-        timestamp=datetime.now().astimezone().isoformat(timespec="microseconds"),
-        cpuid=cpuid,
-        registers=regs,
-        stacks=stacks,
-        warnings=warnings,
-        previous_dfsr=prior,
-        locations={},
-    )
+    report = {
+        "timestamp": datetime.now().astimezone().isoformat(timespec="microseconds"),
+        "cpuid": cpuid,
+        "registers": regs,
+        "stacks": stacks,
+        "warnings": warnings,
+        "previous_dfsr": prior,
+        "locations": {},
+    }
     fault = {"DFSR": _word(dev, DFSR), "ICSR": _word(dev, CPUID + 4)}
     if (cpuid >> 4) & 0xFFF in (0xC23, 0xC24, 0xC27):
         for name, offset in (
@@ -116,7 +115,7 @@ def _collect(dev, cpuid, prior):
             size = min(128, 1024 - addr % 1024)
             data = dev.read(addr, size)
             words.extend(struct.unpack(f"<{size // 4}I", data))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - drivers raise vendor-specific faults
             warnings.append(f"{name} • ошибка чтения стека • {exc}")
     return report
 
@@ -176,7 +175,7 @@ def _save(folder, axf, data):
     )
     try:
         data["locations"] = resolve(axf, addresses)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - preserve core data on any invalid DWARF
         data["warnings"].append(f"Ошибка AXF • {exc}")
     lines = [data["timestamp"], "Снимок после обнаружения события"]
     for group in ("registers", "fault"):

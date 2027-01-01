@@ -2,7 +2,9 @@ import json
 import shutil
 import subprocess
 import sys
+
 import pytest
+
 import blackbox as bb
 
 
@@ -56,7 +58,7 @@ def test_error_cleanup(monkeypatch, tmp_path):
     dev = Model()
 
     def fail(*args):
-        raise IOError("failure")
+        raise OSError("failure")
 
     monkeypatch.setattr(bb, "_save", fail)
     with pytest.raises(IOError):
@@ -107,6 +109,8 @@ def test_resolve(tmp_path):
             .get_section_by_name(".symtab")
             .get_symbol_by_name("main")[0]["st_value"]
         )
-    assert bb.resolve(exe, [addr | 1])[f"0x{addr:08x}"] == dict(
-        function="main", file="program.c", line=1
-    )
+    assert bb.resolve(exe, [addr | 1])[f"0x{addr:08x}"] == {
+        "function": "main",
+        "file": "program.c",
+        "line": 1,
+    }
