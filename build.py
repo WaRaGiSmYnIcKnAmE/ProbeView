@@ -71,3 +71,5 @@ if __name__ == "__main__":
     with ZipFile(archive, "a") as out:
         out.write("probeview_trace.h")
         out.write("KEIL.md")
+        for guide in Path("docs").glob("*.md"):
+            out.write(guide)

@@ -191,6 +191,8 @@ class Monitor(Window):
         from telemetry import TelemetryDialog
         from replay import ReplayDialog
         from sleep_report import SleepDialog
+        from memory_view import MemoryDialog
+        from compare_sessions import CompareDialog
         from fault import FaultDialog
         from cause import CauseDialog
         from generator import GeneratorDialog
@@ -216,6 +218,8 @@ class Monitor(Window):
         tools.addSeparator()
         add("Воспроизведение сеанса", ReplayDialog)
         add("Сон и пробуждения", SleepDialog)
+        add("Карта памяти и контроль RAM", MemoryDialog)
+        add("Сравнение сеансов", CompareDialog)
         add("Разбор HardFault", FaultDialog)
         add("Причины аномалий", CauseDialog)
         tools.addSeparator()
@@ -725,7 +729,7 @@ class Monitor(Window):
                     self.live.publish([])
                     if self.analysis:
                         for signal in self.analysis.signals.values():
-                            signal.reset()
+                            signal.exclude_pause(time.monotonic() - self.snapshot_start)
                 elif self.operation == "recover":
                     self.status.setText("SWD восстановлена • Запись продолжается")
                     self.next_read = 0
@@ -772,6 +776,7 @@ class Monitor(Window):
                                 a.incident or self.log.path
                             ) / f"CPU_{a.total:05d}"
                             self.operation = "snapshot"
+                            self.snapshot_start = time.monotonic()
                             self.diagnostic.release.clear()
                             self.pending = self.executor.submit(
                                 self.diagnostic.run,
@@ -825,9 +830,15 @@ class Monitor(Window):
         for d in list(self.dialogs.values()):
             d.close()
         self.stop.set()
+        jobs = [self.pending] if self.pending and self.operation in ("snapshot", "close") else []
         if self.device and self.operation != "close":
-            self.executor.submit(self.device.close)
+            jobs.append(self.executor.submit(self.device.close))
         self.executor.shutdown()
+        for job in jobs:
+            try:
+                job.result()
+            except Exception as error:
+                QMessageBox.warning(self, "Проверьте состояние ядра", f"МК мог остаться остановленным. {error}")
         try:
             self.finish_log()
         finally:

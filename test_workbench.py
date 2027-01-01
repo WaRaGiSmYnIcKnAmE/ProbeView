@@ -69,3 +69,13 @@ def test_tool_windows():
             assert not w.dialogs, label
     finally:
         w.close()
+
+
+def test_snapshot_preserves_active_timeout():
+    from analysis_engine import Signal
+    signal = Signal(10, {"timeout": 10})
+    signal.changed = 0
+    assert signal.check_time(10)
+    signal.exclude_pause(7)
+    assert signal.changed == 7
+    assert not signal.check_time(30)

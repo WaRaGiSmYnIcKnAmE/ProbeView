@@ -19,9 +19,18 @@ def _word(dev, addr):
     return struct.unpack("<I", dev.read(addr, 4))[0]
 
 
+class _ResetDuringHalt(RuntimeError):
+    pass
+
+
 def _wait(dev, mask):
     until = monotonic() + 0.25
-    while not _word(dev, DHCSR) & mask:
+    while True:
+        state = _word(dev, DHCSR)
+        if mask == HALTED and state & (1 << 25):
+            raise _ResetDuringHalt("Сброс во время остановки. Проверьте состояние ядра.")
+        if state & mask:
+            return
         if monotonic() > until:
             raise TimeoutError(
                 "Нет подтверждения операции ядра. Проверьте состояние МК."
@@ -40,8 +49,6 @@ def _halt(dev):
         dev.write_debug(DFSR, prior)
     if _word(dev, DHCSR) & HALTED:
         raise RuntimeError("Сторонняя остановка ядра")
-    dev.write_debug(DHCSR, KEY | 3)
-    _wait(dev, HALTED)
     resumed = False
 
     def resume():
@@ -64,7 +71,24 @@ def _halt(dev):
             dev.write_debug(DHCSR, KEY)
         resumed = True
 
-    if _word(dev, DFSR) & 31 != 1:
+    # A transport error can occur even after the target accepted HALT.
+    # Retry only the ownership check, never the halt command.
+    try:
+        dev.write_debug(DHCSR, KEY | 3)
+        _wait(dev, HALTED)
+        reason = _word(dev, DFSR) & 31
+    except _ResetDuringHalt:
+        # S_RESET_ST is cleared on read. A second check would lose this evidence.
+        raise
+    except Exception:
+        try:
+            resume()
+        except Exception as error:
+            raise RuntimeError(
+                f"Сбой SWD при остановке. Ядро может оставаться остановленным • {error}"
+            ) from error
+        raise
+    if reason != 1:
         raise RuntimeError("Сторонняя остановка. Ядро оставлено остановленным.")
     return resume, prior
 

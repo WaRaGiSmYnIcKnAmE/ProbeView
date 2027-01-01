@@ -13,13 +13,14 @@ class SnapshotTask:
 
     def run(self, dev, directory, axf, hold):
         resume = snapshot(dev, directory, axf, hold)
-        if resume:
-            self.paused.set()
-            try:
+        try:
+            data = json.loads((directory / "cpu.json").read_text(encoding="utf-8"))
+            (directory / "exception.txt").write_text(describe(data), encoding="utf-8")
+            if resume:
+                self.paused.set()
                 self.release.wait()
-            finally:
+        finally:
+            if resume:
                 self.paused.clear()
                 resume()
-        data = json.loads((directory / "cpu.json").read_text(encoding="utf-8"))
-        (directory / "exception.txt").write_text(describe(data), encoding="utf-8")
         return directory

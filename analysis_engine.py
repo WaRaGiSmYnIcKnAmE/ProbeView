@@ -32,6 +32,10 @@ class Signal:
         self.last = self.changed = None
         self.active = set()
 
+    def exclude_pause(self, duration):
+        if self.changed is not None:
+            self.changed += duration
+
     def learn(self):
         steps, periods, values = zip(*self.training)
         typical = median(periods)
