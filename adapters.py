@@ -3,10 +3,10 @@
 Only the acquisition worker uses these objects. No automatic probe switching.
 """
 
-from contextlib import suppress
 import os
 import socket
 import time
+from contextlib import suppress
 
 PROFILES = {
     "cmsis-dap": "CMSIS-DAP • DAPLink / RP",
@@ -92,7 +92,7 @@ class SWD:
         self._session = self._ap = None
 
     def open(self, reset=False):
-        from pyocd.coresight.ap import AccessPort, APv1Address, MEM_AP
+        from pyocd.coresight.ap import MEM_AP, AccessPort, APv1Address
         from pyocd.probe.debug_probe import DebugProbe
 
         if self._session is not None:
@@ -134,7 +134,7 @@ class SWD:
             return self._ap.read_memory(address, width * 8).to_bytes(width, "little")
         data = bytes(self._ap.read_memory_block8(address, size))
         if len(data) != size:
-            raise IOError(f"Неполное чтение по адресу 0x{address:08X}")
+            raise OSError(f"Неполное чтение по адресу 0x{address:08X}")
         return data
 
     def write_debug(self, address, value):
@@ -194,9 +194,9 @@ class OpenOCD:
                 raise ConnectionError("OpenOCD закрыл соединение.")
             reply.extend(packet)
             if len(reply) > 16384:
-                raise IOError("Слишком длинный ответ OpenOCD.")
+                raise OSError("Слишком длинный ответ OpenOCD.")
         if not reply.endswith(b"\x1a") or reply.count(b"\x1a") != 1:
-            raise IOError("Неверная граница ответа OpenOCD.")
+            raise OSError("Неверная граница ответа OpenOCD.")
         tokens = reply[:-1].split()
         try:
             if len(tokens) != count:
@@ -204,7 +204,7 @@ class OpenOCD:
             return b"".join(int(value, 0).to_bytes(width, "little") for value in tokens)
         except (ValueError, OverflowError) as exc:
             detail = reply[:120].decode("utf-8", "replace")
-            raise IOError(f"Ошибка чтения OpenOCD 0x{address:08X} • {detail}") from exc
+            raise OSError(f"Ошибка чтения OpenOCD 0x{address:08X} • {detail}") from exc
 
     def read(self, address, size):
         if self._sock is None:
