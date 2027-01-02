@@ -198,6 +198,7 @@ class Monitor(Window):
         from scope import ScopeDialog
         from telemetry import TelemetryDialog
         from replay import ReplayDialog
+        from timeline import TimelineDialog
         from sleep_report import SleepDialog
         from memory_view import MemoryDialog
         from flash_verify import VerifyDialog
@@ -238,6 +239,7 @@ class Monitor(Window):
         self.cpu_action.triggered.connect(self.enable_cpu)
         tools.addSeparator()
         add("Воспроизведение сеанса", ReplayDialog)
+        add("Интерактивная шкала", TimelineDialog)
         add("Сон и пробуждения", SleepDialog)
         add("Карта памяти и контроль RAM", MemoryDialog)
         add("Сверить Flash с AXF…", VerifyDialog)
