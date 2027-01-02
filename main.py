@@ -200,6 +200,7 @@ class Monitor(Window):
         from replay import ReplayDialog
         from sleep_report import SleepDialog
         from memory_view import MemoryDialog
+        from flash_verify import VerifyDialog
         from compare_sessions import CompareDialog
         from fault import FaultDialog
         from cause import CauseDialog
@@ -239,6 +240,7 @@ class Monitor(Window):
         add("Воспроизведение сеанса", ReplayDialog)
         add("Сон и пробуждения", SleepDialog)
         add("Карта памяти и контроль RAM", MemoryDialog)
+        add("Сверить Flash с AXF…", VerifyDialog)
         add("Сравнение сеансов", CompareDialog)
         add("Разбор HardFault", FaultDialog)
         add("Причины аномалий", CauseDialog)
