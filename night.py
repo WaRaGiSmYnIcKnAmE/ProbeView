@@ -118,7 +118,7 @@ def worker(root, Demo, sample):
             if time.monotonic() >= due:
                 beat(
                     root,
-                    f"{count} кадров • Аномалии {log.analysis.total} • {health.tick()}",
+                    f"{count} кадров • Аномалии {log.analysis.total}{log.coverage_status} • {health.tick()}",
                     rows,
                 )
                 due = time.monotonic() + 1
