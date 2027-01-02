@@ -235,6 +235,10 @@ class Monitor(Window):
         self.resume_btn.clicked.connect(self.diagnostic.release.set)
         self.topbar.insertWidget(self.topbar.indexOf(self.tools_btn), self.resume_btn)
         self.resume_btn.hide()
+        from release_check import ReleaseCheck
+
+        tools.addSeparator()
+        self.release_check = ReleaseCheck(tools, self.preferences, self.tools_btn)
 
     def start_night(self):
         from night_ui import Duty
