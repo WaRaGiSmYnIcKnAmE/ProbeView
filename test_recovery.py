@@ -46,6 +46,12 @@ w=Monitor()
 w.base=Path(sys.argv[1])
 w.preferences=QSettings(str(w.base/"prefs.ini"),QSettings.IniFormat)
 w.demo.setChecked(True)
+import profiles
+w.coverage_config={"name":"counter","bits":32}
+profiles.save(w,w.base/"demo.pv.json")
+w.coverage_config={}
+profiles.restore(w,w.base/"demo.pv.json")
+w.preferences.setValue("disk_reserve_mib",64)
 w.start_night()
 assert hasattr(w,'duty'),w.status.text()
 os._exit(17)
@@ -79,6 +85,11 @@ os._exit(17)
         assert d.child.poll() == 0
         d.refresh()
         assert len(list(root.glob("*/morning.txt"))) == 1
+        config = json.loads((root / "night.json").read_text(encoding="utf-8"))["config"]
+        assert config["disk_reserve_mib"] == 64
+        report = next(root.glob("*/morning.txt")).read_text(encoding="utf-8")
+        assert "Счётчик событий МК • counter" in report
+        assert next(root.glob("*/coverage.txt")).is_file()
         assert (root / "watchdog.txt").read_text().count("starting acquisition") == 1
         assert recovery.find(w.preferences) is None
     finally:
