@@ -92,8 +92,8 @@ def reconnect(device, stop):
 
 
 class Monitor(Window):
-    def __init__(self):
-        super().__init__()
+    def __init__(self, preferences=None):
+        super().__init__(preferences)
         self.diagnostic = SnapshotTask()
         self.trigger_config = {}
         self.fault_active = False
@@ -1006,11 +1006,20 @@ if __name__ == "__main__":
     if getattr(sys, "frozen", False) and len(sys.argv) == 1:
         from update_engine import handoff
 
-        if handoff():
+        from PySide6.QtCore import QSettings
+        import recovery
+
+        if not recovery.find(QSettings("ProbeView", "ProbeView")) and handoff():
             sys.exit(0)
     app = QApplication(sys.argv)
-    window = Monitor()
     if "--self-test" in sys.argv:
+        from tempfile import TemporaryDirectory
+        from PySide6.QtCore import QSettings
+
+        sandbox = TemporaryDirectory()
+        window = Monitor(
+            QSettings(str(Path(sandbox.name) / "test.ini"), QSettings.IniFormat)
+        )
         from keil import parser
 
         parser().parse(b"int main(void){}")
@@ -1029,7 +1038,11 @@ if __name__ == "__main__":
             make_sample(window.plan, binary("planner"))
             with TemporaryDirectory() as tmp:
                 root, guard = launch(
-                    tmp, window.plan, True, "auto", window.session_config()
+                    tmp,
+                    window.plan,
+                    True,
+                    "auto",
+                    dict(enabled=True, learn=24, rules={}, disk_reserve_mib=16),
                 )
                 try:
                     for _ in range(250):
@@ -1047,6 +1060,7 @@ if __name__ == "__main__":
                     sys.exit(3)
         window.close()
         sys.exit(0)
+    window = Monitor()
     window.show()
     window.rejoin_night()
     sys.exit(app.exec())
