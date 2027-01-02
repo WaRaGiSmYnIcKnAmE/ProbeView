@@ -1,5 +1,7 @@
 """Offline wake cycle diagnostics. Never infer activity across missing data."""
 
+from rotation import lines
+from contextlib import closing
 from bisect import bisect_right
 from dataclasses import dataclass
 from datetime import datetime
@@ -27,7 +29,7 @@ def interruptions(folder):
     stamps = set(gaps(folder))
     f = folder / "events.txt"
     if f.is_file():
-        with f.open(encoding="utf-8", errors="replace") as events:
+        with closing(lines(f)) as events:
             for line in events:
                 if "Разрыв связи" in line or "потеряно " in line:
                     try:
@@ -40,8 +42,8 @@ def interruptions(folder):
 
 
 def ticks(path):
-    with path.open(encoding="utf-8") as f:
-        if f.readline().strip() != "seq\tms\thex":
+    with closing(lines(path)) as f:
+        if next(f, "").strip() != "seq\tms\thex":
             raise ValueError("Неизвестный формат trace.txt")
         for line in f:
             seq, ms, _ = line.strip().split("\t")

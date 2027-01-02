@@ -124,9 +124,7 @@ class Capture:
         self.analysis = log.analysis
         self.path = log.path
         try:
-            with (log.path / "events.txt").open(
-                "x", encoding="utf-8", buffering=1
-            ) as events:
+            with log.stream("events.txt") as events:
 
                 def note(text):
                     self.message = text
@@ -175,11 +173,7 @@ class Capture:
 
     def process(self, queue, log, note):
         p = self.point
-        with (
-            (log.path / "trace.txt").open("w", encoding="utf-8", buffering=1)
-            if self.ring
-            else nullcontext() as trace
-        ):
+        with log.stream("trace.txt") if self.ring else nullcontext() as trace:
             if trace:
                 trace.write("seq\tms\thex\n")
             while True:
