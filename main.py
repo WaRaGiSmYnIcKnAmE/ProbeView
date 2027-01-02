@@ -257,6 +257,12 @@ class Monitor(Window):
 
         tools.addSeparator()
         self.release_check = ReleaseCheck(tools, self.preferences, self.tools_btn)
+        from handbook import open_guide
+
+        help_action = tools.addAction("Руководство ProbeView")
+        help_action.setShortcut("F1")
+        self.addAction(help_action)
+        help_action.triggered.connect(lambda: open_guide(self))
 
     def rejoin_night(self):
         from recovery import find

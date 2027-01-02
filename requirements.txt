@@ -11,3 +11,4 @@ tree-sitter-c==0.24.2
 pyserial==3.5
 psutil>=6,<8
 cryptography>=44,<50
+Markdown>=3.7,<4
