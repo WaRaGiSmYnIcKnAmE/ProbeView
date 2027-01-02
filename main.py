@@ -32,6 +32,7 @@ from analysis_ui import AnalysisDialog
 from firmware_ui import FirmwareDialog
 from PySide6.QtWidgets import QMessageBox
 from recorder import Recorder
+import disk_guard
 from symbols import descendants, read_point, Point, load_symbols, load_svd
 from ui import Window
 
@@ -168,6 +169,9 @@ class Monitor(Window):
     def session_config(self):
         cfg = dict(self.config, trigger=dict(self.trigger_config))
         cfg["coverage"] = dict(self.coverage_config)
+        cfg[disk_guard.KEY] = disk_guard.reserve_mib(
+            self.preferences.value(disk_guard.KEY)
+        )
         cfg["rules"] = dict(self.config["rules"])
         if not self.demo.isChecked() and len(self.sources) > 2:
             cfg["keil"] = self.sources[2:]
@@ -227,6 +231,9 @@ class Monitor(Window):
         self.trigger_action.triggered.connect(self.edit_trigger)
         self.cpu_action = tools.addAction("Снимок ядра при аномалии")
         self.cpu_action.setCheckable(True)
+        tools.addAction("Резерв места на диске…").triggered.connect(
+            lambda: disk_guard.configure(self)
+        )
         self.cpu_action.triggered.connect(self.enable_cpu)
         tools.addSeparator()
         add("Воспроизведение сеанса", ReplayDialog)
@@ -806,6 +813,12 @@ class Monitor(Window):
                 self.variables.update_value(self.indices[name], value, raw)
 
     def poll(self):
+        if self.log and not self.pending:
+            try:
+                self.log.guard.check()
+            except disk_guard.DiskStop as error:
+                self.disconnect_device(str(error))
+                return
         self.resume_btn.setVisible(self.diagnostic.paused.is_set())
         if self.diagnostic.paused.is_set():
             self.status.setText("Ядро остановлено по условию")

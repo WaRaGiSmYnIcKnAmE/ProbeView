@@ -4,7 +4,7 @@ from contextlib import contextmanager, suppress, nullcontext
 from datetime import datetime
 from symbols import read_point
 import time
-from queue import Queue, Full
+from queue import Queue, Full, Empty
 from threading import Thread
 from typing import Protocol
 
@@ -188,7 +188,12 @@ class Capture:
             if trace:
                 trace.write("seq\tms\thex\n")
             while True:
-                item = queue.get()
+                try:
+                    item = queue.get(timeout=1)
+                except Empty:
+                    log.guard.check()
+                    continue
+                log.guard.check()
                 if item is None:
                     return
                 kind, now, wall, data = item
