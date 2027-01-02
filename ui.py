@@ -105,7 +105,9 @@ class Readings(QTableWidget):
         if not self.rowCount():
             painter = QPainter(self.viewport())
             painter.setPen(self.palette().placeholderText().color())
-            painter.drawText(self.viewport().rect(), Qt.AlignCenter, self.hint)
+            painter.drawText(
+                self.viewport().rect(), Qt.AlignCenter | Qt.TextWordWrap, self.hint
+            )
 
 
 def panel():
@@ -148,13 +150,16 @@ class Window(QMainWindow):
         self.setWindowTitle("ProbeView · ST-LINK")
         icon = logo()
         self.setWindowIcon(icon)
-        self.resize(1160, 810)
+        available = self.screen().availableGeometry()
+        self.resize(
+            min(1160, available.width() - 24), min(810, available.height() - 48)
+        )
         self.preferences = QSettings("ProbeView", "ProbeView")
         central = QWidget()
         self.setCentralWidget(central)
         page = QVBoxLayout(central)
-        page.setContentsMargins(20, 16, 20, 16)
-        page.setSpacing(14)
+        page.setContentsMargins(16, 10, 16, 10)
+        page.setSpacing(10)
 
         bar = self.topbar = QHBoxLayout()
         bar.setSpacing(10)
@@ -164,7 +169,11 @@ class Window(QMainWindow):
         brand = QLabel("ProbeView")
         brand.setObjectName("brand")
         bar.addWidget(brand)
-        bar.addSpacing(14)
+        self.demo_badge = QLabel("ДЕМО")
+        self.demo_badge.setObjectName("demoBadge")
+        self.demo_badge.hide()
+        bar.addWidget(self.demo_badge)
+        bar.addSpacing(4)
         self.status = CompactLabel("Нет подключения")
         bar.addWidget(self.status, 1)
         self.theme = QPushButton()
@@ -174,6 +183,7 @@ class Window(QMainWindow):
         self.log_btn = QPushButton("Начать запись")
         self.connect_btn = QPushButton("Подключить")
         self.connect_btn.setObjectName("accent")
+        self.log_btn.setObjectName("record")
         for button in (self.theme, self.log_btn, self.connect_btn):
             bar.addWidget(button)
         page.addLayout(bar)
@@ -182,11 +192,13 @@ class Window(QMainWindow):
         body.setSpacing(14)
         page.addLayout(body, 1)
         sidebar = QVBoxLayout()
-        sidebar.setSpacing(12)
+        sidebar.setSpacing(10)
         body.addLayout(sidebar)
         setup, settings = panel()
         setup.setMinimumWidth(276)
         sidebar.addWidget(setup)
+        settings.setContentsMargins(14, 12, 14, 12)
+        settings.setSpacing(7)
         settings.addWidget(heading("Подключение"))
         self.adapter = QComboBox()
         settings.addWidget(self.adapter)
@@ -232,7 +244,7 @@ class Window(QMainWindow):
         self.search.setClearButtonEnabled(True)
         content.addWidget(self.search)
         self.peripherals = QListWidget()
-        self.peripherals.setMinimumHeight(90)
+        self.peripherals.setMinimumHeight(66)
         content.addWidget(self.peripherals)
         self.search.textChanged.connect(self.filter_devices)
         self.peripherals.model().rowsInserted.connect(self.filter_devices)
@@ -258,6 +270,10 @@ class Window(QMainWindow):
         upper.addWidget(self.variables)
         track = QHBoxLayout()
         self.hardware = QCheckBox("DWT • остановка при записи")
+        self.hardware.setToolTip(
+            "Аппаратная точка наблюдения. При записи ядром в выбранную переменную "
+            "отладчик кратко останавливает МК. Это влияет на тайминги."
+        )
         self.track_btn = QPushButton("Следить за выбранной")
         self.track_btn.setToolTip(
             "Выберите строку. Отдельная запись одной переменной приостанавливает обычный опрос."
@@ -265,7 +281,7 @@ class Window(QMainWindow):
         self.track_status = CompactLabel("Опрос без остановки ядра")
         self.ring = QCheckBox("Буфер МК")
         self.ring.setToolTip(
-            "Для прошивки с probeview_trace.h и PV_TRACE. Выберите переменную, переданную в PV_TRACE."
+            "Кольцевой буфер в ОЗУ сохраняет короткие события между опросами. В прошивке нужны probeview_trace.h и PV_TRACE для выбранной переменной."
         )
         track.addWidget(self.hardware)
         track.addWidget(self.ring)
@@ -287,6 +303,8 @@ class Window(QMainWindow):
         self.folder_label = CompactLabel("Не выбрана")
         footer.addWidget(self.folder_btn)
         footer.addWidget(self.folder_label, 1)
+        self.night_btn = QPushButton("Ночное дежурство")
+        footer.addWidget(self.night_btn)
         self.analysis_btn = QPushButton("Анализ аномалий")
         footer.addWidget(self.analysis_btn)
         page.addLayout(footer)
@@ -329,6 +347,7 @@ class Window(QMainWindow):
             QWidget {{ font-size: 13px; color: {fg}; selection-background-color: {selected};
                        selection-color: {fg}; }}
             QWidget:disabled {{ color: {muted}; }}
+            QPushButton:disabled {{ border-color: transparent; }}
             QFrame#panel {{ background: {card}; border: 1px solid {border}; border-radius: 12px; }}
             QLabel#heading {{ font-size: 16px; font-weight: 600; }}
             QLabel#brand {{ font-size: 22px; font-weight: 700; }}
@@ -339,7 +358,13 @@ class Window(QMainWindow):
             QPushButton {{ background: {card}; font-weight: 500; }}
             QPushButton:hover, QListWidget::item:hover {{ background: {hover}; }}
             QPushButton:pressed, QListWidget::item:selected {{ background: {selected}; }}
-            QPushButton#accent:enabled {{ background: {accent}; border-color: {accent};
+            QLabel#demoBadge {{color: {accent}; border: 1px solid {accent}; border-radius: 5px;
+                                  font-weight: 600; padding: 3px 6px;}}
+            QPushButton#record[recording="true"]:enabled {{
+                color: {"#35100d" if dark else "white"}; background: {"#ff9b8d" if dark else "#b63036"};
+                border-color: transparent; font-weight: 600;
+            }}
+            QPushButton#accent[connected="false"]:enabled {{ background: {accent}; border-color: {accent};
                                           color: {"#07241f" if dark else "#ffffff"}; font-weight: 600; }}
             QTableWidget QLineEdit {{ min-height: 16px; padding: 1px 3px; }}
             QLineEdit:focus, QSpinBox:focus, QPushButton:focus {{ border-color: {accent}; }}
