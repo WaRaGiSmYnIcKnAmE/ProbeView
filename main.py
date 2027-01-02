@@ -22,6 +22,7 @@ import adapters
 from sessions import Live
 from triggers import TriggerDialog, Trigger
 from analysis_engine import channel
+import event_count
 from diagnostics import SnapshotTask
 from PySide6.QtWidgets import QMenu, QPushButton
 from capture import Capture
@@ -166,6 +167,7 @@ class Monitor(Window):
 
     def session_config(self):
         cfg = dict(self.config, trigger=dict(self.trigger_config))
+        cfg["coverage"] = dict(self.coverage_config)
         cfg["rules"] = dict(self.config["rules"])
         if not self.demo.isChecked() and len(self.sources) > 2:
             cfg["keil"] = self.sources[2:]
@@ -219,6 +221,8 @@ class Monitor(Window):
             return action
 
         add("Осциллограф", ScopeDialog)
+        self.coverage_action = tools.addAction("Контроль пропусков…")
+        self.coverage_action.triggered.connect(lambda: event_count.configure(self))
         self.trigger_action = tools.addAction("Условный триггер…")
         self.trigger_action.triggered.connect(self.edit_trigger)
         self.cpu_action = tools.addAction("Снимок ядра при аномалии")
@@ -338,6 +342,7 @@ class Monitor(Window):
         dialog.deleteLater()
 
     def mode(self, demo):
+        self.coverage_config = {}
         self.trigger_config = {}
         self.demo_badge.setVisible(demo)
         self.status.setText("Нет подключения")
@@ -499,6 +504,11 @@ class Monitor(Window):
             item.setToolTip(name)
 
     def refresh(self):
+        if self.coverage_config:
+            try:
+                event_count.validate(self.coverage_config, self.watch)
+            except ValueError:
+                self.coverage_config = {}
         self.variables.flashes.clear()
         self.registers.flashes.clear()
         self.indices = {n: i for i, n in enumerate(self.watch)}
@@ -540,6 +550,11 @@ class Monitor(Window):
             and not self.demo.isChecked()
             and not self.ring.isChecked()
             and self.adapter.currentData() != "openocd"
+        )
+        self.coverage_action.setEnabled(not self.log and not self.capture and not busy)
+        key = self.coverage_config.get("name")
+        self.coverage_action.setText(
+            f"Контроль пропусков • {key}…" if key else "Контроль пропусков…"
         )
         self.trigger_action.setEnabled(not self.log and not self.capture and not busy)
         cpu_ok = not self.demo.isChecked() and self.adapter.currentData() != "openocd"
@@ -728,6 +743,11 @@ class Monitor(Window):
         self.live.clear()
         self.capture.live = self.live
         self.capture.config = self.session_config()
+        if self.capture.ring or self.coverage_config.get("name") not in {
+            name,
+            *self.capture.fields,
+        }:
+            self.capture.config["coverage"] = {}
         self.track_row = i
         self.track_btn.setText("Завершить")
         self.operation = "track"
