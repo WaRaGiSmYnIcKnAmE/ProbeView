@@ -203,6 +203,7 @@ class Monitor(Window):
         from compare_sessions import CompareDialog
         from fault import FaultDialog
         from cause import CauseDialog
+        from insights import InsightsDialog
         from generator import GeneratorDialog
 
         tools = QMenu(self)
@@ -242,6 +243,7 @@ class Monitor(Window):
         add("Сравнение сеансов", CompareDialog)
         add("Разбор HardFault", FaultDialog)
         add("Причины аномалий", CauseDialog)
+        add("Разбор сеанса", InsightsDialog)
         tools.addSeparator()
         add("Генератор кода Keil", GeneratorDialog)
         add("Телеметрия UART / USB CDC", TelemetryDialog)
