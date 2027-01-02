@@ -98,6 +98,7 @@ def worker(root, Demo, sample):
     try:
         health.start()
         while not (root / "STOP").exists():
+            log.guard.check()
             try:
                 if not online:
                     dev.open(False)
@@ -141,7 +142,12 @@ def run(root, Demo, sample):
     except Exception as error:
         import traceback
 
-        (root / "error.txt").write_text(traceback.format_exc(), encoding="utf-8")
-        beat(root, f"Ошибка ночной записи • {error}")
+        from contextlib import suppress
+
+        # A full volume may also reject diagnostics. Tell the watchdog not to retry.
+        with suppress(OSError):
+            (root / "error.txt").write_text(traceback.format_exc(), encoding="utf-8")
+        with suppress(OSError):
+            beat(root, f"Ошибка ночной записи • {error}")
         return 42
     return 0

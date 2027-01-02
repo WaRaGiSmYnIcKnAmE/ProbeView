@@ -3,6 +3,7 @@ from contextlib import ExitStack
 from datetime import datetime
 from itertools import count
 
+from disk_guard import DiskGuard
 from rotation import Compressor, RotatingStream, RotationPolicy
 
 
@@ -20,10 +21,11 @@ class Recorder:
                 break
             except FileExistsError:
                 continue
+        self.guard = DiskGuard(self.path, config)
         self.files = {}
         with ExitStack() as stack:
             self.rotation = rotation
-            self.pool = stack.enter_context(Compressor())
+            self.pool = stack.enter_context(Compressor(self.guard))
             for group in groups:
                 stem = (
                     "variables"
