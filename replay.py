@@ -101,12 +101,12 @@ class Timeline:
     def close(self):
         self.db.close()
 
-    def snapshot(self, t):
+    def snapshot(self, t, names=None):
         """Return the last measured (time, value) per channel after the last gap."""
         index = bisect_right(self.breaks, t)
         lower = self.breaks[index - 1] if index else float("-inf")
         result = {}
-        for name in self.names:
+        for name in (self.names if names is None else names):
             row = self.db.execute(
                 "SELECT t,v FROM samples WHERE name=? AND t>? AND t<=? "
                 "ORDER BY t DESC, rowid DESC LIMIT 1",
