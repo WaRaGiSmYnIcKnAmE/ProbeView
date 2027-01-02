@@ -1,4 +1,5 @@
 """Process boundary for non-halting overnight acquisition."""
+
 import json
 import os
 from dataclasses import asdict
@@ -23,7 +24,9 @@ def binary(name):
     target.parent.mkdir(exist_ok=True)
     source = root / (name + ".rs")
     if not target.exists() or source.stat().st_mtime > target.stat().st_mtime:
-        subprocess.run(["rustc", "--edition=2021", "-O", source, "-o", target], check=True)
+        subprocess.run(
+            ["rustc", "--edition=2021", "-O", source, "-o", target], check=True
+        )
     return target
 
 
@@ -33,17 +36,26 @@ def launch(base, plan, demo, adapter, config):
         binary("planner")
     path = Path(base).resolve() / datetime.now().strftime("Night_%Y-%m-%d_%H-%M-%S_%f")
     path.mkdir(parents=True)
-    data = dict(plan=[(g, n, asdict(p)) for g, n, p in plan],
-                demo=demo, adapter=adapter, config=config)
+    data = dict(
+        plan=[(g, n, asdict(p)) for g, n, p in plan],
+        demo=demo,
+        adapter=adapter,
+        config=config,
+    )
     (path / "night.json").write_text(json.dumps(data), encoding="utf-8")
     args = [guard, sys.executable]
     if not getattr(sys, "frozen", False):
         args.append(Path(__file__).resolve().with_name("main.py"))
     with (path / "worker.txt").open("a") as out:
-        child = subprocess.Popen([*args, "--night-worker", path], cwd=path,
-                                 stdin=subprocess.DEVNULL, stdout=out, stderr=out,
-                                 start_new_session=os.name != "nt",
-                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        child = subprocess.Popen(
+            [*args, "--night-worker", path],
+            cwd=path,
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            stderr=out,
+            start_new_session=os.name != "nt",
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
     return path, child
 
 
@@ -55,13 +67,14 @@ def beat(root, message, rows=()):
             temp.replace(root / "heartbeat")
             return
         except PermissionError:
-            time.sleep(.02)
+            time.sleep(0.02)
     raise OSError("Не удалось обновить состояние записи")
 
 
 def worker(root, Demo, sample):
     import adapters
     from probe import Probe, PROFILES
+
     data = json.loads((root / "night.json").read_text(encoding="utf-8"))
     demo, key = data["demo"], data["adapter"]
     plan = [(g, n, Point(**p)) for g, n, p in data["plan"]]
@@ -74,6 +87,7 @@ def worker(root, Demo, sample):
         read = lambda: sample(dev, plan, event)
     else:
         from planner import make_sample
+
         acquire = make_sample(plan, binary("planner"))
         read = lambda: acquire(dev)
     log = Recorder(root, sorted({g for g, _, _ in plan}), demo, data["config"])
@@ -97,15 +111,19 @@ def worker(root, Demo, sample):
                 online = False
                 beat(root, f"Повтор без сброса • {error} • {health.tick()}")
                 dev.close()
-                time.sleep(.5)
+                time.sleep(0.5)
                 continue
             log.write(rows)
             count += 1
             if time.monotonic() >= due:
-                beat(root, f"{count} кадров • Аномалии {log.analysis.total} • {health.tick()}", rows)
+                beat(
+                    root,
+                    f"{count} кадров • Аномалии {log.analysis.total} • {health.tick()}",
+                    rows,
+                )
                 due = time.monotonic() + 1
             if demo:
-                time.sleep(.01)
+                time.sleep(0.01)
     finally:
         try:
             dev.close()
@@ -122,6 +140,7 @@ def run(root, Demo, sample):
         worker(root, Demo, sample)
     except Exception as error:
         import traceback
+
         (root / "error.txt").write_text(traceback.format_exc(), encoding="utf-8")
         beat(root, f"Ошибка ночной записи • {error}")
         return 42

@@ -198,6 +198,9 @@ class Monitor(Window):
         from generator import GeneratorDialog
 
         tools = QMenu(self)
+        self.night_action = tools.addAction("Ночное дежурство")
+        self.night_action.triggered.connect(self.start_night)
+        tools.addSeparator()
         self.tools_btn = QPushButton("Инструменты")
         self.tools_btn.setMenu(tools)
         self.topbar.insertWidget(self.topbar.indexOf(self.theme), self.tools_btn)
@@ -229,6 +232,23 @@ class Monitor(Window):
         self.resume_btn.clicked.connect(self.diagnostic.release.set)
         self.topbar.insertWidget(self.topbar.indexOf(self.tools_btn), self.resume_btn)
         self.resume_btn.hide()
+
+    def start_night(self):
+        from night_ui import Duty
+
+        if self.device or self.pending or not self.plan:
+            self.status.setText("Добавьте каналы и отключите обычное подключение")
+            return
+        if not self.verify_trigger(
+            (channel(g, n) for g, n, p in self.plan if not p.aggregate), single=True
+        ):
+            return
+        try:
+            self.duty = Duty(self)
+            self.duty.setAttribute(Qt.WA_DeleteOnClose)
+            self.duty.show()
+        except Exception as error:
+            self.status.setText(f"Ночное дежурство • {error}")
 
     def edit_trigger(self):
         d = TriggerDialog(self)
@@ -830,7 +850,11 @@ class Monitor(Window):
         for d in list(self.dialogs.values()):
             d.close()
         self.stop.set()
-        jobs = [self.pending] if self.pending and self.operation in ("snapshot", "close") else []
+        jobs = (
+            [self.pending]
+            if self.pending and self.operation in ("snapshot", "close")
+            else []
+        )
         if self.device and self.operation != "close":
             jobs.append(self.executor.submit(self.device.close))
         self.executor.shutdown()
@@ -838,7 +862,11 @@ class Monitor(Window):
             try:
                 job.result()
             except Exception as error:
-                QMessageBox.warning(self, "Проверьте состояние ядра", f"МК мог остаться остановленным. {error}")
+                QMessageBox.warning(
+                    self,
+                    "Проверьте состояние ядра",
+                    f"МК мог остаться остановленным. {error}",
+                )
         try:
             self.finish_log()
         finally:
@@ -846,6 +874,10 @@ class Monitor(Window):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--night-worker":
+        import night
+
+        sys.exit(night.run(Path(sys.argv[2]), Demo, sample))
     app = QApplication(sys.argv)
     window = Monitor()
     if "--self-test" in sys.argv:
@@ -859,6 +891,30 @@ if __name__ == "__main__":
         if libusb_package.get_libusb1_backend() is None:
             sys.exit(2)
         window.demo.setChecked(True)
+        if getattr(sys, "frozen", False):
+            from tempfile import TemporaryDirectory
+            from night import binary, launch
+            from planner import make_sample
+
+            make_sample(window.plan, binary("planner"))
+            with TemporaryDirectory() as tmp:
+                root, guard = launch(
+                    tmp, window.plan, True, "auto", window.session_config()
+                )
+                try:
+                    for _ in range(250):
+                        if (root / "heartbeat").exists() or guard.poll() is not None:
+                            break
+                        time.sleep(0.1)
+                finally:
+                    (root / "STOP").touch()
+                    guard.wait(timeout=25)
+                if (
+                    guard.returncode
+                    or not list(root.glob("*/morning.txt"))
+                    or (root / "error.txt").exists()
+                ):
+                    sys.exit(3)
         window.close()
         sys.exit(0)
     window.show()
