@@ -991,6 +991,11 @@ if __name__ == "__main__":
         import night
 
         sys.exit(night.run(Path(sys.argv[2]), Demo, sample))
+    if getattr(sys, "frozen", False) and len(sys.argv) == 1:
+        from update_engine import handoff
+
+        if handoff():
+            sys.exit(0)
     app = QApplication(sys.argv)
     window = Monitor()
     if "--self-test" in sys.argv:
