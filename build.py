@@ -5,12 +5,20 @@ from pathlib import Path
 import shutil
 
 if __name__ == "__main__":
+    from night import binary
+
+    native = [
+        arg
+        for tool in ("watchdog", "planner")
+        for arg in ("--add-binary", str(binary(tool)) + ":.")
+    ]
     subprocess.run(
         [
             sys.executable,
             "-m",
             "PyInstaller",
             "--windowed",
+            *native,
             "--noconfirm",
             "--name",
             "ProbeView",

@@ -1,5 +1,7 @@
 """Offline inspection of numeric ProbeView sessions; no access to the probe."""
 
+from rotation import lines
+from contextlib import closing
 from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor, CancelledError
 from datetime import datetime
@@ -70,7 +72,7 @@ class Timeline:
             # Standalone fast capture can run with anomaly analysis disabled.
             events = self.path / "events.txt"
             if not self.breaks and events.is_file():
-                with events.open(encoding="utf-8-sig", errors="replace") as event_file:
+                with closing(lines(events)) as event_file:
                     for line in event_file:
                         fields = line.rstrip().split("\t", 2)
                         if len(fields) != 3 or not fields[2].startswith(

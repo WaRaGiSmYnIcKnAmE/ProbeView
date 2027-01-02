@@ -9,3 +9,4 @@ dist/
 *.elf
 .DS_Store
 ProbeView-*.zip
+endurance-logs/
