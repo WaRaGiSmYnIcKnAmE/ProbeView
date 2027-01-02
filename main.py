@@ -200,6 +200,9 @@ class Monitor(Window):
         from generator import GeneratorDialog
 
         tools = QMenu(self)
+        import profiles
+
+        profiles.install(self, tools)
         self.night_action = tools.addAction("Ночное дежурство")
         self.night_action.triggered.connect(self.start_night)
         self.night_btn.clicked.connect(self.start_night)
