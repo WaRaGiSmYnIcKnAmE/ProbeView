@@ -145,7 +145,7 @@ def logo():
 
 
 class Window(QMainWindow):
-    def __init__(self):
+    def __init__(self, preferences=None):
         super().__init__()
         self.setWindowTitle("ProbeView · ST-LINK")
         icon = logo()
@@ -154,7 +154,11 @@ class Window(QMainWindow):
         self.resize(
             min(1160, available.width() - 24), min(810, available.height() - 48)
         )
-        self.preferences = QSettings("ProbeView", "ProbeView")
+        self.preferences = (
+            preferences
+            if preferences is not None
+            else QSettings("ProbeView", "ProbeView")
+        )
         central = QWidget()
         self.setCentralWidget(central)
         page = QVBoxLayout(central)

@@ -6,6 +6,11 @@ import shutil
 
 if __name__ == "__main__":
     from night import binary
+    from handbook import render
+
+    guide_file = Path("build/ProbeView.html")
+    guide_file.parent.mkdir(exist_ok=True)
+    guide_file.write_text(render(Path.cwd()), encoding="utf-8")
 
     native = [
         arg
@@ -19,6 +24,8 @@ if __name__ == "__main__":
             "PyInstaller",
             "--windowed",
             *native,
+            "--add-data",
+            str(guide_file) + ":.",
             "--noconfirm",
             "--name",
             "ProbeView",
@@ -79,5 +86,8 @@ if __name__ == "__main__":
     with ZipFile(archive, "a") as out:
         out.write("probeview_trace.h")
         out.write("KEIL.md")
+        out.write(guide_file, guide_file.name)
+        for picture in Path("docs/guide").glob("*.png"):
+            out.write(picture)
         for guide in Path("docs").glob("*.md"):
             out.write(guide)

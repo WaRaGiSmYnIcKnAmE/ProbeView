@@ -173,6 +173,9 @@ class Health:
                 lines.extend(["", "Анализ событий", summary.read(16384)])
         except FileNotFoundError:
             lines.append("Сводка анализа недоступна.")
+        from insights import explain
+
+        lines.extend(["", explain(self.path, seconds=3)])
         temporary = self.path / "morning.txt.tmp"
         temporary.write_text("\n".join(lines) + "\n", encoding="utf-8")
         temporary.replace(self.path / "morning.txt")

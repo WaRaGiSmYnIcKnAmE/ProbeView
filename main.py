@@ -92,8 +92,8 @@ def reconnect(device, stop):
 
 
 class Monitor(Window):
-    def __init__(self):
-        super().__init__()
+    def __init__(self, preferences=None):
+        super().__init__(preferences)
         self.diagnostic = SnapshotTask()
         self.trigger_config = {}
         self.fault_active = False
@@ -198,11 +198,14 @@ class Monitor(Window):
         from scope import ScopeDialog
         from telemetry import TelemetryDialog
         from replay import ReplayDialog
+        from timeline import TimelineDialog
         from sleep_report import SleepDialog
         from memory_view import MemoryDialog
+        from flash_verify import VerifyDialog
         from compare_sessions import CompareDialog
         from fault import FaultDialog
         from cause import CauseDialog
+        from insights import InsightsDialog
         from generator import GeneratorDialog
 
         tools = QMenu(self)
@@ -237,11 +240,14 @@ class Monitor(Window):
         self.cpu_action.triggered.connect(self.enable_cpu)
         tools.addSeparator()
         add("Воспроизведение сеанса", ReplayDialog)
+        add("Интерактивная шкала", TimelineDialog)
         add("Сон и пробуждения", SleepDialog)
         add("Карта памяти и контроль RAM", MemoryDialog)
+        add("Сверить Flash с AXF…", VerifyDialog)
         add("Сравнение сеансов", CompareDialog)
         add("Разбор HardFault", FaultDialog)
         add("Причины аномалий", CauseDialog)
+        add("Разбор сеанса", InsightsDialog)
         tools.addSeparator()
         add("Генератор кода Keil", GeneratorDialog)
         add("Телеметрия UART / USB CDC", TelemetryDialog)
@@ -253,6 +259,12 @@ class Monitor(Window):
 
         tools.addSeparator()
         self.release_check = ReleaseCheck(tools, self.preferences, self.tools_btn)
+        from handbook import open_guide
+
+        help_action = tools.addAction("Руководство ProbeView")
+        help_action.setShortcut("F1")
+        self.addAction(help_action)
+        help_action.triggered.connect(lambda: open_guide(self))
 
     def rejoin_night(self):
         from recovery import find
@@ -991,9 +1003,23 @@ if __name__ == "__main__":
         import night
 
         sys.exit(night.run(Path(sys.argv[2]), Demo, sample))
+    if getattr(sys, "frozen", False) and len(sys.argv) == 1:
+        from update_engine import handoff
+
+        from PySide6.QtCore import QSettings
+        import recovery
+
+        if not recovery.find(QSettings("ProbeView", "ProbeView")) and handoff():
+            sys.exit(0)
     app = QApplication(sys.argv)
-    window = Monitor()
     if "--self-test" in sys.argv:
+        from tempfile import TemporaryDirectory
+        from PySide6.QtCore import QSettings
+
+        sandbox = TemporaryDirectory()
+        window = Monitor(
+            QSettings(str(Path(sandbox.name) / "test.ini"), QSettings.IniFormat)
+        )
         from keil import parser
 
         parser().parse(b"int main(void){}")
@@ -1012,7 +1038,11 @@ if __name__ == "__main__":
             make_sample(window.plan, binary("planner"))
             with TemporaryDirectory() as tmp:
                 root, guard = launch(
-                    tmp, window.plan, True, "auto", window.session_config()
+                    tmp,
+                    window.plan,
+                    True,
+                    "auto",
+                    dict(enabled=True, learn=24, rules={}, disk_reserve_mib=16),
                 )
                 try:
                     for _ in range(250):
@@ -1030,6 +1060,7 @@ if __name__ == "__main__":
                     sys.exit(3)
         window.close()
         sys.exit(0)
+    window = Monitor()
     window.show()
     window.rejoin_night()
     sys.exit(app.exec())

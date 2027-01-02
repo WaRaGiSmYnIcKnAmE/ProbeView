@@ -1,8 +1,9 @@
-"""Opt-in GitHub Releases notification. No binaries are downloaded."""
+"""Opt-in GitHub Releases notification. Installation is a separate opt-in."""
 
 import json
 import re
 import time
+import sys
 
 from PySide6.QtCore import QObject, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
@@ -48,12 +49,19 @@ class ReleaseCheck(QObject):
         self.status.setEnabled(False)
         self.manual = self.menu.addAction("Проверить сейчас")
         self.manual.triggered.connect(self.check)
-        auto = self.menu.addAction("Проверять GitHub при запуске раз в сутки")
+        self.auto = auto = self.menu.addAction(
+            "Проверять GitHub при запуске раз в сутки"
+        )
         auto.setCheckable(True)
         auto.setChecked(settings.value("updates/auto", False, type=bool))
         auto.toggled.connect(self.toggle)
         self.open = self.menu.addAction("Открыть релизы на GitHub")
         self.open.triggered.connect(lambda: QDesktopServices.openUrl(QUrl(RELEASES)))
+        self.installer = None
+        if getattr(sys, "frozen", False) and button is not None:
+            from update_ui import Installer
+
+            self.installer = Installer(self)
         tag = settings.value("updates/tag", "", type=str)
         if tag:
             try:
@@ -65,6 +73,8 @@ class ReleaseCheck(QObject):
 
     def toggle(self, enabled):
         self.settings.setValue("updates/auto", enabled)
+        if not enabled and self.installer:
+            self.installer.auto.setChecked(False)
         if enabled:
             self.scheduled()
 
@@ -109,14 +119,16 @@ class ReleaseCheck(QObject):
             tag = latest(bytes(reply.readAll()))
             self.settings.setValue("updates/last", int(time.time()))
             self.settings.setValue("updates/tag", tag)
-            self.display(tag)
+            self.display(tag, online=True)
         except (ValueError, RecursionError):
             self.status.setText("Проверка не удалась. Повторите позже")
         finally:
             reply.deleteLater()
             self.manual.setEnabled(True)
 
-    def display(self, tag):
+    def display(self, tag, online=False):
+        if self.installer:
+            self.installer.offer(tag, online)
         newer = version_key(tag) > version_key(VERSION)
         self.status.setText(f"Последний стабильный релиз {tag}")
         self.menu.setTitle(

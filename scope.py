@@ -111,6 +111,7 @@ class Plot(QWidget):
         def x(t):
             return 16 + (t - left) * width / (right - left)
 
+        origin_time = getattr(s, "axis_origin", s.trigger)
         for i in range(11):
             xpos = 16 + i * width / 10
             p.setPen(QColor(grid))
@@ -119,7 +120,7 @@ class Plot(QWidget):
                 p.setPen(QColor(text))
                 label = duration(
                     (right - left) * (i / 10 - 1)
-                    + (right - s.trigger if s.trigger is not None else 0)
+                    + (right - origin_time if origin_time is not None else 0)
                 )
                 origin = min(
                     max(xpos - p.fontMetrics().horizontalAdvance(label) / 2, 4),
