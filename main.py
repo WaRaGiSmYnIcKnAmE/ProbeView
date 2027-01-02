@@ -138,6 +138,8 @@ class Monitor(Window):
         self.demo.toggled.connect(self.mode)
         self.add_btn.clicked.connect(self.add)
         self.name.returnPressed.connect(self.add)
+        self.name.textChanged.connect(self.update_commands)
+        self.variables.itemSelectionChanged.connect(self.update_commands)
         self.remove_btn.clicked.connect(self.remove)
         self.variables.cellClicked.connect(self.fold)
         self.collapsed = set()
@@ -200,6 +202,7 @@ class Monitor(Window):
         tools = QMenu(self)
         self.night_action = tools.addAction("Ночное дежурство")
         self.night_action.triggered.connect(self.start_night)
+        self.night_btn.clicked.connect(self.start_night)
         tools.addSeparator()
         self.tools_btn = QPushButton("Инструменты")
         self.tools_btn.setMenu(tools)
@@ -232,12 +235,16 @@ class Monitor(Window):
         self.resume_btn.clicked.connect(self.diagnostic.release.set)
         self.topbar.insertWidget(self.topbar.indexOf(self.tools_btn), self.resume_btn)
         self.resume_btn.hide()
+        from release_check import ReleaseCheck
+
+        tools.addSeparator()
+        self.release_check = ReleaseCheck(tools, self.preferences, self.tools_btn)
 
     def start_night(self):
         from night_ui import Duty
 
         if self.device or self.pending or not self.plan:
-            self.status.setText("Добавьте каналы и отключите обычное подключение")
+            self.status.setText(self.night_btn.toolTip())
             return
         if not self.verify_trigger(
             (channel(g, n) for g, n, p in self.plan if not p.aggregate), single=True
@@ -329,6 +336,8 @@ class Monitor(Window):
 
     def mode(self, demo):
         self.trigger_config = {}
+        self.demo_badge.setVisible(demo)
+        self.status.setText("Нет подключения")
         self.read_config()
         self.ring.setChecked(False)
         self.hardware.setChecked(False)
@@ -372,7 +381,27 @@ class Monitor(Window):
         ]
 
     def populate(self, checked):
+        self.variables.hint = (
+            "Введите имя переменной и нажмите «Добавить»"
+            if self.symbols
+            else "Откройте проект Keil или файл AXF / ELF слева.\nБез платы можно включить демонстрационный режим."
+        )
+        self.registers.hint = (
+            "Отметьте периферию в списке слева"
+            if self.blocks
+            else "Загрузите файл SVD для своего МК, чтобы выбрать периферию."
+        )
+        self.search.clear()
+        self.search.setEnabled(bool(self.blocks))
+        self.search.setPlaceholderText(
+            "Поиск по названию" if self.blocks else "Сначала загрузите SVD"
+        )
         self.name.clear()
+        self.name.setPlaceholderText(
+            "Имя переменной, структуры или поля"
+            if self.symbols
+            else "Сначала откройте проект Keil или AXF / ELF"
+        )
         self.name.setCompleter(QCompleter(sorted(self.symbols), self.name))
         self.peripherals.clear()
         for key in sorted(self.blocks):
@@ -487,6 +516,14 @@ class Monitor(Window):
         self.render_tree()
         self.controls()
 
+    def update_commands(self):
+        editable = not self.log and not self.capture
+        self.name.setEnabled(editable and bool(self.symbols))
+        self.add_btn.setEnabled(
+            self.name.isEnabled() and bool(self.name.text().strip())
+        )
+        self.remove_btn.setEnabled(editable and bool(self.variables.selectedItems()))
+
     def controls(self):
         online = self.device is not None
         busy = self.pending is not None and self.operation != "read"
@@ -526,12 +563,28 @@ class Monitor(Window):
             and self.adapter.currentData() != "openocd"
         )
         self.log_btn.setEnabled(online and (not busy or recovering) and bool(self.plan))
-        self.log_btn.setText("Остановить" if self.log else "Начать запись")
+        self.log_btn.setText("Остановить запись" if self.log else "Начать запись")
+        for button, key, value in (
+            (self.connect_btn, "connected", online),
+            (self.log_btn, "recording", bool(self.log)),
+        ):
+            if button.property(key) != value:
+                button.setProperty(key, value)
+                button.style().unpolish(button)
+                button.style().polish(button)
+        night_ready = bool(self.plan) and not online and not busy
+        self.night_btn.setEnabled(night_ready)
+        self.night_action.setEnabled(night_ready)
+        self.night_btn.setToolTip(
+            "Непрерывная запись с анализом без сброса МК. Обычный интервал опроса не применяется."
+            if night_ready
+            else "Нажмите «Отключить», затем запустите ночное дежурство."
+            if online or busy
+            else "Добавьте переменную или выберите периферию. Подключаться вручную не нужно."
+        )
+        self.update_commands()
         for w in [
             self.folder_btn,
-            self.name,
-            self.add_btn,
-            self.remove_btn,
             self.peripherals,
         ]:
             w.setEnabled(not self.log and not self.capture)
