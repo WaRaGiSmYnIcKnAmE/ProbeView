@@ -19,12 +19,12 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
   package:
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    if: github.ref == 'refs/heads/build/medium-macos15' || github.event_name == 'workflow_dispatch'
     needs: test
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [macos-15]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
