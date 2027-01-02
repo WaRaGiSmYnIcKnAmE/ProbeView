@@ -98,6 +98,7 @@ def worker(root, Demo, sample):
     try:
         health.start()
         while not (root / "STOP").exists():
+            log.guard.check()
             try:
                 if not online:
                     dev.open(False)
@@ -118,7 +119,7 @@ def worker(root, Demo, sample):
             if time.monotonic() >= due:
                 beat(
                     root,
-                    f"{count} кадров • Аномалии {log.analysis.total} • {health.tick()}",
+                    f"{count} кадров • Аномалии {log.analysis.total}{log.coverage_status} • {health.tick()}",
                     rows,
                 )
                 due = time.monotonic() + 1
@@ -137,11 +138,20 @@ def worker(root, Demo, sample):
 
 def run(root, Demo, sample):
     try:
+        from recovery import register_worker
+
+        register_worker(root)
         worker(root, Demo, sample)
+        (root / "finished").touch()
     except Exception as error:
         import traceback
 
-        (root / "error.txt").write_text(traceback.format_exc(), encoding="utf-8")
-        beat(root, f"Ошибка ночной записи • {error}")
+        from contextlib import suppress
+
+        # A full volume may also reject diagnostics. Tell the watchdog not to retry.
+        with suppress(OSError):
+            (root / "error.txt").write_text(traceback.format_exc(), encoding="utf-8")
+        with suppress(OSError):
+            beat(root, f"Ошибка ночной записи • {error}")
         return 42
     return 0

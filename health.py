@@ -159,6 +159,12 @@ class Health:
             f"Последний замер • {self.status}",
             "Прогноз учитывает изменение свободного места на всём томе.",
         ]
+        try:
+            lines.append(
+                (self.path / "disk_stop.txt").read_text(encoding="utf-8").strip()
+            )
+        except FileNotFoundError:
+            pass
         if self.min_free is not None:
             lines.append(f"Минимум свободного места {self.min_free / GIB:.2f} ГиБ")
         lines.extend(f"{when} • {msg}" for msg, when in self.warnings.items())

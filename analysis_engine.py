@@ -166,6 +166,7 @@ class Analysis:
         self.condition = Trigger(config.get("trigger", {}))
         self.triggered = False
         self.gaps = 0
+        self.coverage = None
         self.total = self.trained = self.samples = 0
         self.recent = ()
         self.history = deque(maxlen=20000)
@@ -247,6 +248,8 @@ class Analysis:
     def gap(self, reason):
         self.condition.reset()
         self.gaps += 1
+        if self.coverage:
+            self.coverage.gap()
         self.finish_incident()
         self.history.clear()
         self.cooldown.clear()
@@ -317,6 +320,8 @@ class Analysis:
             f"Длительность {self.clock() - self.start:.1f} с • выборок {self.samples}",
             f"Повторы за 5 с, объединённые с предыдущим событием • {self.suppressed}",
         ]
+        if self.coverage:
+            summary.append(self.coverage.report())
         summary.extend(
             f"{k} • {kind} • {n}" for (k, kind), n in self.counts.most_common()
         )

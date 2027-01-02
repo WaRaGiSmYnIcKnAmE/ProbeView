@@ -3,6 +3,7 @@ from contextlib import ExitStack
 from datetime import datetime
 from itertools import count
 
+from disk_guard import DiskGuard
 from rotation import Compressor, RotatingStream, RotationPolicy
 
 
@@ -20,10 +21,11 @@ class Recorder:
                 break
             except FileExistsError:
                 continue
+        self.guard = DiskGuard(self.path, config)
         self.files = {}
         with ExitStack() as stack:
             self.rotation = rotation
-            self.pool = stack.enter_context(Compressor())
+            self.pool = stack.enter_context(Compressor(self.guard))
             for group in groups:
                 stem = (
                     "variables"
@@ -39,12 +41,19 @@ class Recorder:
                         continue
                 stream.write("time\tname\taddress\tvalue\thex\n")
                 self.files[group] = stream
+            self.coverage = None
+            if config and config.get("coverage"):
+                from event_count import EventCount
+
+                self.coverage = EventCount(**config["coverage"])
+                stack.callback(self.save_coverage)
             self.analysis = None
             if config and config["enabled"]:
                 from analysis_engine import Analysis
 
                 stream = stack.enter_context(self.stream("anomalies.txt"))
                 self.analysis = Analysis(self.path, config, stream)
+                self.analysis.coverage = self.coverage
                 stack.callback(self.analysis.close)
             self.stack = stack.pop_all()
 
@@ -57,8 +66,19 @@ class Recorder:
         for group, stamp, name, address, value, raw in rows:
             self.files[group].write(f"{stamp}\t{name}\t{address}\t{value}\t{raw}\n")
 
+        if self.coverage:
+            self.coverage.feed(rows)
         if self.analysis:
             self.analysis.feed(rows, now)
+
+    @property
+    def coverage_status(self):
+        return " • " + self.coverage.brief() if self.coverage else ""
+
+    def save_coverage(self):
+        (self.path / "coverage.txt").write_text(
+            self.coverage.report() + "\n", encoding="utf-8"
+        )
 
     def close(self):
         self.stack.close()

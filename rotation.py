@@ -19,9 +19,15 @@ class RotationPolicy:
     clock: Callable[[], float] = time.monotonic
 
 
-def _compress(path):
+def _compress(path, reserve):
     tmp = path.with_name(path.name + ".tmp")
     try:
+        # Skip optional compression if its temporary output could eat the reserve.
+        if (
+            shutil.disk_usage(path.parent).free
+            <= reserve + 2 * path.stat().st_size + 65536
+        ):
+            return
         with path.open("rb") as src, gzip.open(tmp, "xb", compresslevel=3) as dst:
             shutil.copyfileobj(src, dst, length=256 * 1024)
         tmp.replace(path.with_name(path.name + ".gz"))
@@ -36,16 +42,17 @@ def _compress(path):
 
 
 class Compressor(AbstractContextManager):
-    def __init__(self):
+    def __init__(self, guard=None):
+        self.guard = guard
         self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gzip")
         self.slots = BoundedSemaphore(64)
 
     def archive(self, path):
         # Prefer an uncompressed log over stalling acquisition on a slow disk.
         if self.slots.acquire(blocking=False):
-            self.worker.submit(_compress, path).add_done_callback(
-                lambda _: self.slots.release()
-            )
+            self.worker.submit(
+                _compress, path, self.guard.reserve if self.guard else 0
+            ).add_done_callback(lambda _: self.slots.release())
         else:
             logging.warning("Очередь сжатия заполнена. Сохранено без сжатия %s", path)
 
@@ -73,6 +80,8 @@ class RotatingStream(AbstractContextManager):
 
     def write(self, text):
         data = text.encode("utf-8")
+        if self.pool.guard:
+            self.pool.guard.check(len(data))
         if self.header is None:
             self.header = data
         elif self.size > len(self.header) and (

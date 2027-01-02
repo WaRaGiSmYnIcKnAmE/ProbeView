@@ -4,7 +4,7 @@ from contextlib import contextmanager, suppress, nullcontext
 from datetime import datetime
 from symbols import read_point
 import time
-from queue import Queue, Full
+from queue import Queue, Full, Empty
 from threading import Thread
 from typing import Protocol
 
@@ -106,6 +106,7 @@ class Capture:
         self.config = self.analysis = None
         self.live = None
         self.ring = None
+        self.ring_resets = 0
         self.rate = 0
         self.longest = 0
         self.rejected = 0
@@ -165,6 +166,16 @@ class Capture:
                 except Exception as e:
                     note(f"Ошибка • {e}")
                     raise
+                if self.ring:
+                    report = (
+                        f"PV_TRACE • записано {self.count} • потеряно при переполнении {self.ring.lost}"
+                        f" • сбросов буфера {self.ring_resets}"
+                    )
+                    note(report)
+                    (self.path / "coverage.txt").write_text(
+                        report + "\nПотери могут включать записи до подключения.\n",
+                        encoding="utf-8",
+                    )
                 note(
                     f"Остановлено • максимальная пауза чтений {self.longest * 1000:.3f} мс • переполнений очереди {self.rejected}"
                 )
@@ -177,7 +188,12 @@ class Capture:
             if trace:
                 trace.write("seq\tms\thex\n")
             while True:
-                item = queue.get()
+                try:
+                    item = queue.get(timeout=1)
+                except Empty:
+                    log.guard.check()
+                    continue
+                log.guard.check()
                 if item is None:
                     return
                 kind, now, wall, data = item
@@ -284,6 +300,7 @@ class Capture:
                                 "gap",
                                 f"Буфер МК • сброс {self.ring.restarted}, потеряно {self.ring.lost - lost}",
                             )
+                            self.ring_resets += int(self.ring.restarted)
                             self.ring.restarted = False
                             previous_ms = None
                         if batch:

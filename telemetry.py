@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 from recorder import Recorder
+import disk_guard
 from sessions import Live
 
 
@@ -96,7 +97,12 @@ class TelemetryDialog(QDialog):
             self.log = Recorder(
                 self.parent().base,
                 [""],
-                config={"enabled": True, "learn": 24, "rules": {}},
+                config={
+                    "enabled": True,
+                    "learn": 24,
+                    "rules": {},
+                    disk_guard.KEY: self.parent().preferences.value(disk_guard.KEY),
+                },
             )
             self.info.setText(str(self.log.path))
         except Exception as e:
@@ -113,6 +119,7 @@ class TelemetryDialog(QDialog):
 
     def receive(self):
         try:
+            self.log.guard.check()
             pieces = (self.pending + self.link.read(4096)).split(b"\n")
             self.pending = pieces.pop()
             for piece in pieces:
