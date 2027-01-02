@@ -1,5 +1,7 @@
 """Read-only session tools shared by live plots, replay and diagnostics."""
 
+from rotation import lines
+from contextlib import closing
 from collections import deque
 from datetime import datetime
 import math
@@ -46,7 +48,7 @@ def records(path):
     """Stream (absolute seconds, full channel name, numeric value) in file order."""
     path = Path(path)
     group = path.stem.removeprefix("reg_") if path.stem.startswith("reg_") else ""
-    with path.open(encoding="utf-8-sig", errors="replace") as f:
+    with closing(lines(path)) as f:
         for line in f:
             parts = line.rstrip("\r\n").split("\t")
             if len(parts) != 5:
@@ -75,7 +77,7 @@ def gaps(folder):
     if not path.is_file():
         return []
     result = []
-    with path.open(encoding="utf-8", errors="replace") as f:
+    with closing(lines(path)) as f:
         for line in f:
             fields = line.split("\t")
             if len(fields) >= 3 and fields[2] == "Разрыв связи":

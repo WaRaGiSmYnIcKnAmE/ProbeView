@@ -3,9 +3,13 @@ from contextlib import ExitStack
 from datetime import datetime
 from itertools import count
 
+from rotation import Compressor, RotatingStream, RotationPolicy
+
 
 class Recorder:
-    def __init__(self, base, groups, demo=False, config=None):
+    def __init__(
+        self, base, groups, demo=False, config=None, *, rotation=RotationPolicy()
+    ):
         stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S_%f") + (
             "_demo" if demo else ""
         )
@@ -18,6 +22,8 @@ class Recorder:
                 continue
         self.files = {}
         with ExitStack() as stack:
+            self.rotation = rotation
+            self.pool = stack.enter_context(Compressor())
             for group in groups:
                 stem = (
                     "variables"
@@ -27,9 +33,7 @@ class Recorder:
                 for i in count():
                     file = self.path / (stem + (f"_{i}" if i else "") + ".txt")
                     try:
-                        stream = stack.enter_context(
-                            file.open("x", encoding="utf-8", buffering=1)
-                        )
+                        stream = stack.enter_context(self.stream(file.name))
                         break
                     except FileExistsError:
                         continue
@@ -39,14 +43,15 @@ class Recorder:
             if config and config["enabled"]:
                 from analysis_engine import Analysis
 
-                stream = stack.enter_context(
-                    (self.path / "anomalies.txt").open(
-                        "x", encoding="utf-8", buffering=1
-                    )
-                )
+                stream = stack.enter_context(self.stream("anomalies.txt"))
                 self.analysis = Analysis(self.path, config, stream)
                 stack.callback(self.analysis.close)
             self.stack = stack.pop_all()
+
+    def stream(self, name):
+        return RotatingStream(
+            self.path / name, self.pool, self.rotation, name != "events.txt"
+        )
 
     def write(self, rows, now=None):
         for group, stamp, name, address, value, raw in rows:
