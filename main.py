@@ -240,6 +240,18 @@ class Monitor(Window):
         tools.addSeparator()
         self.release_check = ReleaseCheck(tools, self.preferences, self.tools_btn)
 
+    def rejoin_night(self):
+        from recovery import find
+        from night_ui import Duty
+
+        active = find(self.preferences)
+        if active is None:
+            return False
+        self.duty = Duty(self, active)
+        self.duty.setAttribute(Qt.WA_DeleteOnClose)
+        self.duty.show()
+        return True
+
     def start_night(self):
         from night_ui import Duty
 
@@ -250,8 +262,16 @@ class Monitor(Window):
             (channel(g, n) for g, n, p in self.plan if not p.aggregate), single=True
         ):
             return
+        from recovery import start_lock
+
         try:
-            self.duty = Duty(self)
+            lock = start_lock()
+            try:
+                if self.rejoin_night():
+                    return
+                self.duty = Duty(self)
+            finally:
+                lock.unlock()
             self.duty.setAttribute(Qt.WA_DeleteOnClose)
             self.duty.show()
         except Exception as error:
@@ -330,6 +350,8 @@ class Monitor(Window):
         dialog.deleteLater()
 
     def firmware(self):
+        if self.rejoin_night():
+            return
         dialog = FirmwareDialog(self, self.adapter.currentData(), self.executor)
         dialog.exec()
         dialog.deleteLater()
@@ -638,6 +660,8 @@ class Monitor(Window):
         self.controls()
 
     def toggle(self):
+        if not self.device and self.rejoin_night():
+            return
         if self.device:
             self.disconnect_device("Отключено")
             return
@@ -971,4 +995,5 @@ if __name__ == "__main__":
         window.close()
         sys.exit(0)
     window.show()
+    window.rejoin_night()
     sys.exit(app.exec())

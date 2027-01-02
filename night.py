@@ -137,7 +137,11 @@ def worker(root, Demo, sample):
 
 def run(root, Demo, sample):
     try:
+        from recovery import register_worker
+
+        register_worker(root)
         worker(root, Demo, sample)
+        (root / "finished").touch()
     except Exception as error:
         import traceback
 
